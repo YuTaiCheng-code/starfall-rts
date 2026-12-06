@@ -5,6 +5,7 @@ import { createMother } from './motherview';
 import { createRadar } from './radar';
 import { createFeed } from './feed';
 import { createReport } from './report';
+import { createBeacons } from './beacons';
 import { createBlueprints } from './blueprint';
 import type { ShipView, HullProto } from './fleet';
 import type { Hud } from './hud';
@@ -42,6 +43,7 @@ export function createPanels(d: PanelDeps) {
   });
   const feed = createFeed(d.world);
   const report = createReport(d.world);
+  const beacons = createBeacons(d.scene, d.world);
   const onKey = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -56,7 +58,7 @@ export function createPanels(d: PanelDeps) {
 
   return {
     dock, bp,
-    update: (dt: number) => { dock.update(dt); radar.update(dt); feed.update(); report.update(dt); mother.update(dt, performance.now() / 1000); },
+    update: (dt: number) => { dock.update(dt); radar.update(dt); feed.update(); report.update(dt); beacons.update(); mother.update(dt, performance.now() / 1000); },
     motherCam: () => mother.focus(d.rig),
     motherLoaded: () => mother.loaded,
     reportForce: () => report.force(),

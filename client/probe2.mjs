@@ -1,0 +1,15 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const W=1440,H=900,sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9440',`--window-size=${W},${H}`,'about:blank'],{stdio:'ignore'});
+await sleep(1500);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9440',defaultViewport:{width:W,height:H}});
+const p=await br.newPage();
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'load',timeout:90000});
+await p.waitForFunction('window.__ready===true',{timeout:160000});
+await p.evaluate(()=>{const b=window.__battle;b.offline();b.quality(0.5,false,2);b.proxy(false,2400);b.selectAll();b.setFormation('wedge');
+ const e=b.world.ships.find(s=>s.alive&&s.x>0);if(e)b.orderAttack(e.id);b.fastForward(5);b.focusSel(720,0.62);});
+await sleep(2500);
+console.log(await p.evaluate(()=>window.__battle.stats()));
+await p.screenshot({path:'../shots/probe_combat_close.png'});
+await br.close();chrome.kill('SIGKILL');process.exit(0);

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>STARFALL // COMBAT MODEL</title>
+<style>
+  :root{--void:#070A0F;--hull:#1A2028;--amber:#FFB000;--data:#35D0C0;--danger:#FF4D3D;--dim:#7d8f9e;--line:rgba(255,176,0,.18)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--void);color:#c7d2dc;font:13px/1.5 "DejaVu Sans Mono",ui-monospace,monospace;overflow:hidden}
+  .wrap{position:relative;width:1440px;height:900px;padding:22px 26px}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+  h1{font-size:19px;letter-spacing:.2em;color:var(--amber);font-weight:600}
+  .sub{margin-top:8px;font-size:12px;color:var(--dim);letter-spacing:.14em}
+  .chips{display:flex;gap:8px}
+  .chip{padding:7px 12px;font-size:11px;letter-spacing:.14em;border:1px solid var(--line);color:var(--dim)}
+  .chip.on{background:var(--amber);color:var(--void);border-color:var(--amber);font-weight:700}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .card{border:1px solid var(--line);background:linear-gradient(180deg,rgba(26,32,40,.75),rgba(10,14,19,.9));
+    clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));padding:8px 11px}
+  .card h2{font-size:11px;letter-spacing:.16em;color:var(--data);font-weight:500}
+  .card .note{font-size:10px;color:var(--dim);margin-top:3px;letter-spacing:.06em}
+  table{width:100%;border-collapse:collapse;font-size:11.5px;margin-top:2px}
+  th,td{padding:3px 8px;text-align:right;border-bottom:1px solid rgba(255,255,255,.06)}
+  th{color:var(--dim);font-weight:500;font-size:10.5px;letter-spacing:.12em;text-align:right}
+  th:first-child,td:first-child{text-align:left;color:var(--amber)}
+  td.v{color:#dbe6ef}
+  .foot{position:absolute;left:26px;right:26px;bottom:14px;display:flex;justify-content:space-between;font-size:10px;color:#5f7383;letter-spacing:.12em}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>STARFALL // COMBAT MODEL</h1>
+      <div class="sub">PHASE 1 · SHARED SIMULATION · 30 HZ AUTHORITATIVE · DETERMINISTIC</div>
+    </div>
+    <div class="chips">
+      <div class="chip on">MATH</div><div class="chip">BALANCE</div><div class="chip">TTK</div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card"><h2>1 · hit chance vs angular velocity</h2>
+      <div class="note">3000 m 固定距离，目标 = 护卫舰 (sig 45)。X 轴 角速度 rad/s</div>
+      <canvas id="c1" width="660" height="196"></canvas></div>
+    <div class="card"><h2>2 · hit chance vs range + falloff</h2>
+      <div class="note">横向速度 120 m/s 固定，超出 optimal 进入失准区</div>
+      <canvas id="c2" width="660" height="196"></canvas></div>
+    <div class="card"><h2>3 · capacitor under full broadside</h2>
+      <div class="note">巡洋舰 10 门大口径持续开火 vs 停火回充（峰值在 25%）</div>
+      <canvas id="c3" width="660" height="196"></canvas></div>
+    <div class="card"><h2>4 · three-layer attrition</h2>
+      <div class="note">战列巡洋舰主炮压制巡洋舰：护盾 → 装甲 → 结构 累计伤害</div>
+      <canvas id="c4" width="660" height="196"></canvas></div>
+  </div>
+  <div class="card" style="margin-top:10px"><h2>5 · hull summary — dps / ehp / cap endurance</h2>
+    <table id="tbl"></table></div>
+  <div class="foot"><span>SHOTS <b id="f1"></b> · HITS <b id="f2"></b> · HIT RATE <b id="f3"></b></span>
+    <span style="color:#FFB000">DETERMINISTIC SEED 2024 · REPLAYABLE</span></div>
+</div>
+<script>
+const D = /*DATA*/;
+const C = {amber:'#FFB000', data:'#35D0C0', danger:'#FF4D3D', dim:'#7d8f9e', grid:'rgba(255,255,255,.08)', text:'#a9b8c4'};
+const F = '10px "DejaVu Sans Mono", monospace';
+
+function frame(ctx, W, H, pad) {
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + (H - pad.t - pad.b) * i / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+  }
+  for (let i = 0; i <= 6; i++) {
+    const x = pad.l + (W - pad.l - pad.r) * i / 6;
+    ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, H - pad.b); ctx.stroke();
+  }
+}
+
+function axes(ctx, W, H, pad, xr, yr, xlab, ylab) {
+  const [x0, x1] = xr, [y0, y1] = yr;
+  const px = (v) => pad.l + (v - x0) / (x1 - x0) * (W - pad.l - pad.r);
+  const py = (v) => H - pad.b - (v - y0) / (y1 - y0) * (H - pad.t - pad.b);
+  frame(ctx, W, H, pad);
+  ctx.fillStyle = C.dim; ctx.font = F;
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= 6; i++) {
+    const v = x0 + (x1 - x0) * i / 6;
+    ctx.fillText(v < 1 && x1 <= 2 ? v.toFixed(2) : String(Math.round(v)), px(v), H - 6);
+  }
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + (y1 - y0) * i / 4;
+    ctx.fillText(y1 <= 1.001 ? Math.round(v * 100) + '%' : String(Math.round(v)), pad.l - 6, py(v) + 3);
+  }
+  ctx.fillStyle = C.text; ctx.fillText(xlab, W - pad.r - 4, H - 20);
+  ctx.textAlign = 'left'; ctx.fillText(ylab, pad.l + 2, pad.t - 4);
+  return { px, py };
+}
+
+function line(ctx, pts, sx, sy, color, width) {
+  ctx.strokeStyle = color; ctx.lineWidth = width || 1.6; ctx.beginPath();
+  pts.forEach(([x, y], i) => { const X = sx(x), Y = sy(y); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+  ctx.stroke();
+}
+
+function legend(ctx, items, x, y) {
+  ctx.font = F; ctx.textAlign = 'left';
+  items.forEach((it, i) => {
+    const yy = y + i * 14;
+    ctx.strokeStyle = it.c; ctx.beginPath(); ctx.moveTo(x, yy - 3); ctx.lineTo(x + 14, yy - 3); ctx.stroke();
+    ctx.fillStyle = C.text; ctx.fillText(it.t, x + 20, yy);
+  });
+}
+
+/* 1 */
+(() => {
+  const ctx = document.getElementById('c1').getContext('2d');
+  const W = 660, H = 196, pad = {l: 40, r: 16, t: 14, b: 24};
+  const {px, py} = axes(ctx, W, H, pad, [0, 1.2], [0, 1], 'rad/s', 'hit%');
+  const colors = {small: C.data, medium: '#8fd6ff', large: C.amber, capital: C.danger};
+  D.curveA.forEach((s2) => line(ctx, s2.pts, px, py, colors[s2.size], 1.8));
+  legend(ctx, ['SMALL 40 sig', 'MEDIUM 125', 'LARGE 400', 'CAPITAL 1200'].map((t, i) => ({t, c: colors[Object.keys(colors)[i]]})), 60, 40);
+  // 50% 线
+  ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, py(0.5)); ctx.lineTo(W - pad.r, py(0.5)); ctx.stroke(); ctx.setLineDash([]);
+})();
+
+/* 2 */
+(() => {
+  const ctx = document.getElementById('c2').getContext('2d');
+  const W = 660, H = 196, pad = {l: 40, r: 16, t: 14, b: 24};
+  const {px, py} = axes(ctx, W, H, pad, [0, 12000], [0, 1], 'metres', 'hit%');
+  const colors = {large: C.amber, capital: C.danger, small: C.data};
+  D.curveB.forEach((s2) => line(ctx, s2.pts, px, py, colors[s2.size], 1.8));
+  legend(ctx, ['LARGE→CRUISER', 'CAPITAL→BATTLECRUISER', 'SMALL→DESTROYER'].map((t, i) => ({t, c: colors[Object.keys(colors)[i]]})), 420, 40);
+})();
+
+/* 3 */
+(() => {
+  const ctx = document.getElementById('c3').getContext('2d');
+  const W = 660, H = 196, pad = {l: 40, r: 16, t: 14, b: 24};
+  const {px, py} = axes(ctx, W, H, pad, [0, 180], [0, 1], 'seconds', 'cap%');
+  line(ctx, D.capCurve.fire, px, py, C.danger, 1.9);
+  line(ctx, D.capCurve.idle, px, py, C.data, 1.6);
+  legend(ctx, [{t: `FIRE  −${D.capCurve.drain.toFixed(1)} GJ/s`, c: C.danger}, {t: 'IDLE  recharge', c: C.data}], 60, 40);
+  ctx.strokeStyle = 'rgba(255,176,0,.4)'; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, py(0.25)); ctx.lineTo(W - pad.r, py(0.25)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = C.dim; ctx.fillText('25% peak', pad.l + 4, py(0.25) - 4);
+})();
+
+/* 4 */
+(() => {
+  const ctx = document.getElementById('c4').getContext('2d');
+  const W = 660, H = 250, pad = {l: 44, r: 16, t: 16, b: 26};
+  const maxY = Math.max(...D.layers.map((r) => r[1] + r[2] + r[3]));
+  const {px, py} = axes(ctx, W, H, pad, [0, 70], [0, Math.ceil(maxY / 1000) * 1000 + 1000], 'seconds', 'damage');
+  const lv = D.layers.map((r) => [r[0], r[1]]);
+  const av = D.layers.map((r) => [r[0], r[1] + r[2]]);
+  const sv = D.layers.map((r) => [r[0], r[1] + r[2] + r[3]]);
+  ctx.globalAlpha = 0.9;
+  line(ctx, lv, px, py, C.data, 1.6);
+  line(ctx, av, px, py, C.amber, 1.6);
+  line(ctx, sv, px, py, C.danger, 2.0);
+  ctx.globalAlpha = 1;
+  legend(ctx, [{t: 'SHIELD', c: C.data}, {t: 'SHIELD+ARMOR', c: C.amber}, {t: 'TOTAL', c: C.danger}], 420, 40);
+  ctx.fillStyle = C.dim; ctx.font = F; ctx.textAlign = 'left';
+  ctx.fillText(D.crHp[2] > 0 ? `TARGET ALIVE · ARMOR ${Math.round(D.crHp[1])} · STRUCT ${Math.round(D.crHp[2])} · BC CAP-STARVED ${D.stats.capStarvedTicks} TICKS` : 'TARGET DESTROYED · STRUCTURE 0', 60, 32);
+})();
+
+/* 5 */
+(() => {
+  const head = ['HULL', 'GUNS', 'SIZE', 'DPS', 'EHP', 'CAP', 'FULL-FIRE HOLDS', 'TTK CRUISER'];
+  const keys = ['key', 'turrets', 'size', 'dps', 'ehp', 'capMax', 'hold', 'ttkCruiser'];
+  const tbl = document.getElementById('tbl');
+  tbl.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>` +
+    D.table.map((r) => `<tr><td>${r.label}</td><td class="v">${r.turrets}</td><td class="v">${r.size}</td>
+      <td class="v">${r.dps}</td><td class="v">${r.ehp}</td><td class="v">${r.capMax}</td>
+      <td class="v">${r.hold >= 3600 ? '∞' : r.hold + 's'}</td><td class="v">${r.ttkCruiser}s</td></tr>`).join('') + '</tbody>';
+  document.getElementById('f1').textContent = D.stats.shots;
+  document.getElementById('f2').textContent = D.stats.hits;
+  document.getElementById('f3').textContent = (D.stats.hits / Math.max(1, D.stats.shots) * 100).toFixed(1) + '%';
+})();
+
+window.__ready = true;
+</script>
+</body>
+</html>

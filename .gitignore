@@ -1,0 +1,12 @@
+node_modules/
+assets/*.glb
+assets/*.gltf
+assets/*.bin
+assets/**/*.glb
+assets/**/*.gltf
+assets/**/*.bin
+assets/**/*.jpg
+assets/**/*.png
+client/dist/
+shots/gif/
+*.log

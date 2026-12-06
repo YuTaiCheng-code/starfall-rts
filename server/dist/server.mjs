@@ -1,0 +1,1441 @@
+// server/src/index.ts
+import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
+
+// shared/src/balance.ts
+var TICK_HZ = 30;
+var TICK_MS = 1e3 / TICK_HZ;
+var HULLS = {
+  frigate: {
+    id: "frigate",
+    hullId: "Frigate_AH350",
+    label: "AH-350 \u62A4\u536B\u8230",
+    length: 62,
+    beam: 17,
+    shield: 900,
+    armor: 1400,
+    structure: 1100,
+    capacitor: 320,
+    capRecharge: 12,
+    agility: 0.42,
+    speed: 168,
+    range: 4200,
+    turrets: 4,
+    engines: 2,
+    buildTime: 22
+  },
+  destroyer: {
+    id: "destroyer",
+    hullId: "Destroyer_KV091",
+    label: "KV-091 \u9A71\u9010\u8230",
+    length: 104,
+    beam: 21,
+    shield: 1500,
+    armor: 2600,
+    structure: 1950,
+    capacitor: 520,
+    capRecharge: 17,
+    agility: 0.26,
+    speed: 142,
+    range: 5600,
+    turrets: 6,
+    engines: 3,
+    buildTime: 38
+  },
+  cruiser: {
+    id: "cruiser",
+    hullId: "Cruiser_NX770",
+    label: "NX-770 \u5DE1\u6D0B\u8230",
+    length: 138,
+    beam: 34,
+    shield: 3400,
+    armor: 5200,
+    structure: 3900,
+    capacitor: 980,
+    capRecharge: 26,
+    agility: 0.16,
+    speed: 118,
+    range: 6800,
+    turrets: 10,
+    engines: 3,
+    buildTime: 64
+  },
+  battlecruiser: {
+    id: "battlecruiser",
+    hullId: "Battlecruiser_DR500",
+    label: "DR-500 \u6218\u5217\u5DE1\u6D0B\u8230",
+    length: 214,
+    beam: 44,
+    shield: 7200,
+    armor: 11800,
+    structure: 9200,
+    capacitor: 2200,
+    capRecharge: 38,
+    agility: 0.09,
+    speed: 96,
+    range: 9200,
+    turrets: 14,
+    engines: 4,
+    buildTime: 132
+  },
+  carrier: {
+    id: "carrier",
+    hullId: "Carrier_SC880",
+    label: "SC-880 \u822A\u7A7A\u6BCD\u8230",
+    length: 186,
+    beam: 62,
+    shield: 5400,
+    armor: 6400,
+    structure: 7800,
+    capacitor: 1800,
+    capRecharge: 33,
+    agility: 0.11,
+    speed: 104,
+    range: 5100,
+    turrets: 6,
+    engines: 4,
+    buildTime: 118
+  }
+};
+var RESIST = {
+  shield: { em: 0.72, explosive: 0.86, kinetic: 1, thermal: 0.94 },
+  armor: { em: 1, explosive: 0.68, kinetic: 0.82, thermal: 0.9 },
+  structure: { em: 1, explosive: 1, kinetic: 1, thermal: 1 }
+};
+var EWAR = {
+  webSpeedFactor: 0.28,
+  ecmLockBreakChance: 0.62,
+  targetPaintBonus: 0.18,
+  logisticsRange: 7800
+};
+var SIGNATURE = {
+  frigate: 45,
+  destroyer: 90,
+  cruiser: 160,
+  battlecruiser: 320,
+  carrier: 300
+};
+var SHIELD_RECHARGE_PER_SEC = 0.012;
+var SHIELD_RECHARGE_DELAY = 4;
+var TURRET = {
+  small: { size: "small", sigRes: 40, tracking: 0.55, optimal: 3600, falloff: 1200, damage: 30, cycle: 3.6, capCost: 3.2, damageType: "kinetic" },
+  medium: { size: "medium", sigRes: 125, tracking: 0.22, optimal: 5400, falloff: 1800, damage: 90, cycle: 5.2, capCost: 12, damageType: "thermal" },
+  large: { size: "large", sigRes: 400, tracking: 0.075, optimal: 7600, falloff: 2600, damage: 130, cycle: 7.4, capCost: 26, damageType: "em" },
+  capital: { size: "capital", sigRes: 1200, tracking: 0.032, optimal: 9800, falloff: 3400, damage: 240, cycle: 9.5, capCost: 62, damageType: "explosive" }
+};
+var HULL_WEAPON = {
+  frigate: "small",
+  destroyer: "medium",
+  cruiser: "large",
+  battlecruiser: "capital",
+  carrier: "medium"
+};
+var LOGISTICS = {
+  shieldRepair: 95,
+  armorRepair: 80,
+  capTransfer: 22,
+  capCostPerSec: 14,
+  range: 7800,
+  cycle: 2.4
+};
+var MODULE = {
+  web: { range: 6200, cycle: 3.2, capCost: 18, label: "\u505C\u6EDE\u7F20\u7ED5" },
+  paint: { range: 7800, cycle: 4, capCost: 14, label: "\u76EE\u6807\u6807\u8BB0" },
+  ecm: { range: 7e3, cycle: 9, capCost: 60, label: "\u7535\u5B50\u5E72\u6270" },
+  logi: { range: 6200, cycle: 2.4, capCost: 16, label: "\u540E\u52E4\u7EF4\u4FEE" }
+};
+var HULL_MODULES = {
+  frigate: ["web", "logi"],
+  destroyer: ["paint"],
+  cruiser: ["ecm", "paint"],
+  battlecruiser: ["ecm"],
+  carrier: ["paint"]
+};
+var DRONES = {
+  interceptor: { hp: 90, speed: 620, range: 240, damage: 16, cycle: 1.3, type: "kinetic" },
+  bomber: { hp: 160, speed: 430, range: 260, damage: 52, cycle: 3, type: "explosive" },
+  logi: { hp: 120, speed: 520, range: 420, heal: 55, cycle: 2.2 },
+  /** 每艘航母放出的编制 */
+  squadron: { interceptor: 4, bomber: 2, logi: 0 },
+  /** 航母机库冷却（全部损失后补放） */
+  relaunchDelay: 45
+};
+var ECONOMY = {
+  /** 单船矿舱容量（单位：矿） */
+  cargo: 240,
+  /** 环绕陨石时的采集速率（单位/秒） */
+  mineRate: 18,
+  /** 交接半径（离空间站多近算卸货） */
+  dockRange: 420,
+  /** 矿船巡航速度倍率（相对同船体） */
+  minerSpeed: 0.62,
+  /** 被击毁掉落比例 */
+  dropRatio: 0.6,
+  /** 掉落残骸的拾取半径 */
+  pickupRange: 140,
+  /** 残骸存在时长（秒） */
+  wreckTtl: 120
+};
+var STANCE = {
+  standard: { speed: 1, damage: 1, range: 1, label: "\u6807\u51C6" },
+  evade: { speed: 1.35, damage: 0.7, range: 0.85, label: "\u5168\u901F\u89C4\u907F" },
+  siege: { speed: 0, damage: 1.25, range: 1.2, label: "\u70AE\u51FB\u59FF\u6001" },
+  orbit: { speed: 0.9, damage: 1, range: 1.05, label: "\u73AF\u7ED5" }
+};
+var FORMATION_GAP = 1.9;
+
+// shared/src/combat/damage.ts
+function createBreakdown() {
+  return { shield: 0, armor: 0, structure: 0, leakToStructure: false };
+}
+function resetBreakdown(b) {
+  b.shield = 0;
+  b.armor = 0;
+  b.structure = 0;
+  b.leakToStructure = false;
+}
+function applyDamage(target, amount, type, now, out) {
+  resetBreakdown(out);
+  if (amount <= 0) return out;
+  target.lastHitAt = now;
+  let remaining = amount;
+  if (target.shield > 0) {
+    const raw = remaining * RESIST.shield[type];
+    const absorbed = Math.min(target.shield, raw);
+    target.shield -= absorbed;
+    out.shield = absorbed;
+    remaining -= absorbed / RESIST.shield[type];
+  }
+  if (remaining > 0 && target.armor > 0) {
+    const raw = remaining * RESIST.armor[type];
+    const absorbed = Math.min(target.armor, raw);
+    target.armor -= absorbed;
+    out.armor = absorbed;
+    remaining -= absorbed / RESIST.armor[type];
+  }
+  if (remaining > 0 && target.structure > 0) {
+    const absorbed = Math.min(target.structure, remaining);
+    target.structure -= absorbed;
+    out.structure = absorbed;
+    out.leakToStructure = true;
+  }
+  return out;
+}
+function effectiveHp(t, type) {
+  return t.shield / RESIST.shield[type] + t.armor / RESIST.armor[type] + t.structure;
+}
+
+// shared/src/sim/drones.ts
+var EVENT_CAP = 160;
+var Drone = class {
+  id;
+  ownerId;
+  team;
+  kind;
+  x;
+  z;
+  heading = 0;
+  hp;
+  alive = true;
+  targetId = -1;
+  timer = 0;
+  /** 环绕目标的相位，避免整个中队挤成一个点 */
+  slot = 0;
+  constructor(id, ownerId, team, kind, x, z) {
+    this.id = id;
+    this.ownerId = ownerId;
+    this.team = team;
+    this.kind = kind;
+    this.x = x;
+    this.z = z;
+    this.hp = DRONES[kind].hp;
+  }
+};
+var DroneFleet = class {
+  drones = [];
+  events = Array.from({ length: EVENT_CAP }, () => ({ x1: 0, z1: 0, x2: 0, z2: 0, hit: false }));
+  eventCount = 0;
+  nextId = 0;
+  bd = createBreakdown();
+  /** 给一艘航母放一个中队（默认 4 拦截机 + 2 轰炸机） */
+  spawnSquadron(owner) {
+    const n = DRONES.squadron.interceptor + DRONES.squadron.bomber;
+    for (let i = 0; i < n; i++) {
+      const kind = i < DRONES.squadron.interceptor ? "interceptor" : "bomber";
+      const a = i / n * Math.PI * 2;
+      const dr = new Drone(
+        this.nextId++,
+        owner.id,
+        owner.team,
+        kind,
+        owner.x + Math.cos(a) * 60,
+        owner.z + Math.sin(a) * 60
+      );
+      dr.slot = a;
+      this.drones.push(dr);
+    }
+    return n;
+  }
+  spawnLogiWing(owner, count = 3) {
+    for (let i = 0; i < count; i++) {
+      const a = i / count * Math.PI * 2;
+      this.drones.push(new Drone(
+        this.nextId++,
+        owner.id,
+        owner.team,
+        "logi",
+        owner.x + Math.cos(a) * 50,
+        owner.z + Math.sin(a) * 50
+      ));
+    }
+    return count;
+  }
+  aliveCount() {
+    let n = 0;
+    for (const d of this.drones) if (d.alive) n++;
+    return n;
+  }
+  aliveOf(ownerId) {
+    let n = 0;
+    for (const d of this.drones) if (d.alive && d.ownerId === ownerId) n++;
+    return n;
+  }
+  pickTarget(d, ships) {
+    let best = -1;
+    let bestScore = Infinity;
+    if (d.kind === "logi") {
+      for (const s of ships) {
+        if (!s.alive || s.team !== d.team) continue;
+        const score = Math.min(s.shield / s.profile.shield, (s.armor + s.structure) / (s.profile.armor + s.profile.structure));
+        if (score < bestScore) {
+          bestScore = score;
+          best = s.id;
+        }
+      }
+      return best;
+    }
+    for (const s of ships) {
+      if (!s.alive || s.team === d.team) continue;
+      const dist = Math.hypot(s.x - d.x, s.z - d.z);
+      const score = d.kind === "bomber" ? dist - s.profile.length * 6 : dist;
+      if (score < bestScore) {
+        bestScore = score;
+        best = s.id;
+      }
+    }
+    return best;
+  }
+  /** 推进全部无人机；返回本 tick 新增击杀数 */
+  tick(dt, ships, now) {
+    this.eventCount = 0;
+    let kills = 0;
+    for (const d of this.drones) {
+      if (!d.alive) continue;
+      const owner = ships[d.ownerId];
+      if (!owner || !owner.alive) {
+        d.alive = false;
+        continue;
+      }
+      const prof = DRONES[d.kind];
+      let t = d.targetId >= 0 ? ships[d.targetId] : void 0;
+      if (!t || !t.alive || (d.kind === "logi" ? t.team !== d.team : t.team === d.team)) {
+        d.targetId = this.pickTarget(d, ships);
+        t = d.targetId >= 0 ? ships[d.targetId] : void 0;
+      }
+      if (!t) {
+        const dx2 = owner.x - d.x;
+        const dz2 = owner.z - d.z;
+        const len2 = Math.hypot(dx2, dz2);
+        if (len2 > 80) {
+          d.heading = Math.atan2(dz2, dx2);
+          d.x += Math.cos(d.heading) * prof.speed * 0.35 * dt;
+          d.z += Math.sin(d.heading) * prof.speed * 0.35 * dt;
+        }
+        continue;
+      }
+      const dx = t.x - d.x;
+      const dz = t.z - d.z;
+      const len = Math.hypot(dx, dz);
+      if (len > prof.range) {
+        d.heading = Math.atan2(dz, dx);
+        const step2 = prof.speed * dt;
+        d.x += Math.cos(d.heading) * step2;
+        d.z += Math.sin(d.heading) * step2;
+      } else {
+        const r = prof.range * 0.62;
+        const ax = t.x + Math.cos(d.slot + now * 0.35) * r;
+        const az = t.z + Math.sin(d.slot + now * 0.35) * r;
+        const ox = ax - d.x;
+        const oz = az - d.z;
+        const olen = Math.hypot(ox, oz);
+        if (olen > 10) {
+          d.heading = Math.atan2(oz, ox);
+          const step2 = prof.speed * 0.6 * dt;
+          d.x += Math.cos(d.heading) * Math.min(step2, olen);
+          d.z += Math.sin(d.heading) * Math.min(step2, olen);
+        } else {
+          d.heading = Math.atan2(dz, dx);
+        }
+      }
+      d.timer -= dt;
+      if (d.timer > 0 || len > prof.range) continue;
+      d.timer = d.kind === "logi" ? DRONES.logi.cycle : d.kind === "bomber" ? DRONES.bomber.cycle : DRONES.interceptor.cycle;
+      if (d.kind === "logi") {
+        const heal = DRONES.logi.heal;
+        t.shield = Math.min(t.profile.shield, t.shield + heal);
+        t.armor = Math.min(t.profile.armor, t.armor + heal * 0.6);
+        this.emit(d, t, true);
+        continue;
+      }
+      const hit = Math.random() < (d.kind === "bomber" ? 0.72 : 0.88);
+      this.emit(d, t, hit);
+      if (!hit) continue;
+      const dmg = d.kind === "bomber" ? DRONES.bomber.damage : DRONES.interceptor.damage;
+      applyDamage(t, dmg, d.kind === "bomber" ? "explosive" : "kinetic", now, this.bd);
+      if (t.isDead && t.alive) {
+        t.alive = false;
+        t.targetId = -1;
+        kills++;
+      }
+    }
+    return kills;
+  }
+  emit(d, t, hit) {
+    if (this.eventCount >= EVENT_CAP) return;
+    const e = this.events[this.eventCount];
+    if (!e) return;
+    e.x1 = d.x;
+    e.z1 = d.z;
+    e.x2 = t.x;
+    e.z2 = t.z;
+    e.hit = hit;
+    this.eventCount++;
+  }
+};
+
+// shared/src/net/snapshot.ts
+var KIND_ORDER = ["interceptor", "bomber", "logi"];
+function encode(world) {
+  const ships = [];
+  let fr = 0;
+  let ho = 0;
+  for (const s of world.ships) {
+    if (s.alive) {
+      if (s.team === 0) fr++;
+      else ho++;
+    }
+    const e = (s.ewar.webbed > 0 ? 1 : 0) | (s.ewar.painted > 0 ? 2 : 0) | (s.ewar.jammed > 0 ? 4 : 0);
+    ships.push([
+      s.id,
+      Math.round(s.x),
+      Math.round(s.z),
+      Math.round(s.heading * 1e3),
+      s.alive ? 1 : 0,
+      Math.round(s.shield / s.profile.shield * 100),
+      Math.round(s.armor / s.profile.armor * 100),
+      Math.round(s.structure / s.profile.structure * 100),
+      Math.round(s.capPercent * 100),
+      s.targetId,
+      e
+    ]);
+  }
+  const drones = [];
+  for (const d of world.drones.drones) {
+    if (!d.alive) continue;
+    drones.push([KIND_ORDER.indexOf(d.kind), d.team, Math.round(d.x), Math.round(d.z), Math.round(d.heading * 1e3)]);
+  }
+  const fields = world.fields.map((f) => [f.id, Math.round(f.ore)]);
+  const wrecks = world.wrecks.map((w) => [Math.round(w.x), Math.round(w.z), Math.round(w.amount)]);
+  const ev = [];
+  for (let i = 0; i < world.eventCount; i++) {
+    const e = world.events[i];
+    if (e) ev.push([e.fromId, e.toId, e.hit ? 1 : 0]);
+  }
+  return {
+    tick: world.stats.tick,
+    ships,
+    drones,
+    ev,
+    fr,
+    ho,
+    fields,
+    wrecks,
+    ore: [world.economy.ore[0], world.economy.ore[1]]
+  };
+}
+
+// shared/src/sim/orders.ts
+function computeSlots(count, formation, unitLength, out = []) {
+  out.length = 0;
+  const gap = unitLength * FORMATION_GAP;
+  for (let i = 0; i < count; i++) {
+    if (formation === "line") {
+      out.push({ fx: 0, rx: (i - (count - 1) / 2) * gap });
+    } else if (formation === "column") {
+      out.push({ fx: -i * gap, rx: 0 });
+    } else if (formation === "wedge") {
+      const rank = Math.ceil(i / 2);
+      const side = i === 0 ? 0 : i % 2 === 1 ? -1 : 1;
+      out.push({ fx: -rank * gap * 0.8, rx: side * rank * gap * 1.05 });
+    } else {
+      const r = Math.max(gap, gap * count / (Math.PI * 2));
+      const a = i / count * Math.PI * 2;
+      out.push({ fx: Math.cos(a) * r, rx: Math.sin(a) * r });
+    }
+  }
+  return out;
+}
+function issueWarp(ships, targetX, targetZ) {
+  let n = 0;
+  const alive = ships.filter((s) => s.alive);
+  const cols = Math.ceil(Math.sqrt(alive.length));
+  alive.forEach((s, i) => {
+    const gx = (i % cols - (cols - 1) / 2) * (s.profile.length * 1.4);
+    const gz = (Math.floor(i / cols) - (Math.ceil(alive.length / cols) - 1) / 2) * (s.profile.length * 1.4);
+    const tx = targetX + gx;
+    const tz = targetZ + gz;
+    const d = Math.hypot(tx - s.x, tz - s.z);
+    if (d < 40) return;
+    s.heading = Math.atan2(tz - s.z, tx - s.x);
+    s.warpX = tx;
+    s.warpZ = tz;
+    s.warpT = d / (s.profile.speed * 8) + 0.5;
+    s.hasMove = false;
+    s.throttle = 0;
+    s.targetId = -1;
+    n++;
+  });
+  return n;
+}
+function slotToWorld(slot, heading, cx, cz) {
+  const cos = Math.cos(heading);
+  const sin = Math.sin(heading);
+  return {
+    x: cx + slot.fx * cos - slot.rx * sin,
+    z: cz + slot.fx * sin + slot.rx * cos
+  };
+}
+function issueMove(ships, targetX, targetZ, heading, formation = "line") {
+  const alive = ships.filter((s) => s.alive);
+  if (!alive.length) return { formation, heading };
+  let longest = 0;
+  for (const s of alive) longest = Math.max(longest, s.profile.length);
+  const slots = computeSlots(alive.length, formation, longest);
+  alive.forEach((s, i) => {
+    const slot = slots[i];
+    if (!slot) return;
+    const p = slotToWorld(slot, heading, targetX, targetZ);
+    s.moveX = p.x;
+    s.moveZ = p.z;
+    s.hasMove = true;
+    s.throttle = 1;
+    s.targetId = -1;
+  });
+  return { formation, heading };
+}
+function issueAttack(ships, targetId) {
+  let n = 0;
+  for (const s of ships) {
+    if (!s.alive) continue;
+    s.targetId = targetId;
+    s.hasMove = false;
+    n++;
+  }
+  return n;
+}
+function applyStance(ships, stance) {
+  for (const s of ships) if (s.alive) s.stance = stance;
+}
+
+// shared/src/combat/capacitor.ts
+function createCapacitor(capMax, capRecharge) {
+  return { cap: capMax, capMax, capRecharge };
+}
+function rechargeRate(c) {
+  if (c.capMax <= 0) return 0;
+  const r = Math.min(1, Math.max(0, c.cap / c.capMax));
+  return 4 * c.capRecharge * (Math.sqrt(r) - r);
+}
+function recharge(c, dt) {
+  const before = c.cap;
+  c.cap = Math.min(c.capMax, c.cap + rechargeRate(c) * dt);
+  return c.cap - before;
+}
+function spend(c, amount) {
+  if (amount <= 0) return true;
+  if (c.cap < amount) return false;
+  c.cap -= amount;
+  return true;
+}
+
+// shared/src/combat/ewar.ts
+function createEwar() {
+  return { jammed: 0, webbed: 0, painted: 0 };
+}
+function tickEwar(e, dt) {
+  e.jammed = Math.max(0, e.jammed - dt);
+  e.webbed = Math.max(0, e.webbed - dt);
+  e.painted = Math.max(0, e.painted - dt);
+}
+var ECM_DURATION = 6;
+var WEB_DURATION = 5;
+var PAINT_DURATION = 8;
+function tryJam(e, rng) {
+  if (rng() > EWAR.ecmLockBreakChance) return false;
+  e.jammed = ECM_DURATION;
+  return true;
+}
+function applyWeb(e) {
+  e.webbed = WEB_DURATION;
+}
+function applyPaint(e) {
+  e.painted = PAINT_DURATION;
+}
+function speedMultiplier(e) {
+  return e.webbed > 0 ? EWAR.webSpeedFactor : 1;
+}
+function signatureMultiplier(e) {
+  return e.painted > 0 ? 1 + EWAR.targetPaintBonus : 1;
+}
+
+// shared/src/sim/modules.ts
+function dist2(a, b) {
+  return (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+}
+function issueModule(ships, targetId, kind) {
+  let n = 0;
+  for (const s of ships) {
+    if (!s.alive || !s.modules.includes(kind)) continue;
+    if (kind === "web") s.webTarget = targetId;
+    else if (kind === "paint") s.paintTarget = targetId;
+    else if (kind === "ecm") s.ecmTarget = targetId;
+    else s.logiTarget = targetId;
+    n++;
+  }
+  return n;
+}
+function pickLogiTarget(ships, self) {
+  let best = -1;
+  let worst = 1;
+  for (const o of ships) {
+    if (!o.alive || o === self) continue;
+    if (dist2(o, self) > LOGISTICS.range ** 2) continue;
+    const worstSelf = Math.min(
+      o.shield / o.profile.shield,
+      (o.armor + o.structure) / (o.profile.armor + o.profile.structure)
+    );
+    if (worstSelf < worst) {
+      worst = worstSelf;
+      best = o.id;
+    }
+  }
+  return best;
+}
+function targetOf(ships, id) {
+  const t = ships[id];
+  return t && t.alive ? t : null;
+}
+function tickModules(ships, s, dt, rng) {
+  const mods = s.modules;
+  if (!mods.length) return;
+  if (s.webTarget >= 0) {
+    const t = targetOf(ships, s.webTarget);
+    if (!t || dist2(s, t) > MODULE.web.range ** 2) s.webTarget = -1;
+    else {
+      s.webTimer -= dt;
+      if (s.webTimer <= 0 && spend(s.cap, MODULE.web.capCost)) {
+        applyWeb(t.ewar);
+        s.webTimer = MODULE.web.cycle;
+      }
+    }
+  }
+  if (s.paintTarget >= 0) {
+    const t = targetOf(ships, s.paintTarget);
+    if (!t || dist2(s, t) > MODULE.paint.range ** 2) s.paintTarget = -1;
+    else {
+      s.paintTimer -= dt;
+      if (s.paintTimer <= 0 && spend(s.cap, MODULE.paint.capCost)) {
+        applyPaint(t.ewar);
+        s.paintTimer = MODULE.paint.cycle;
+      }
+    }
+  }
+  if (s.ecmTarget >= 0) {
+    const t = targetOf(ships, s.ecmTarget);
+    if (!t || dist2(s, t) > MODULE.ecm.range ** 2) s.ecmTarget = -1;
+    else {
+      s.ecmTimer -= dt;
+      if (s.ecmTimer <= 0 && spend(s.cap, MODULE.ecm.capCost)) {
+        tryJam(t.ewar, rng);
+        s.ecmTimer = MODULE.ecm.cycle;
+      }
+    }
+  }
+  if (s.logiTarget >= 0) {
+    const t = targetOf(ships, s.logiTarget);
+    if (!t || dist2(s, t) > MODULE.logi.range ** 2) s.logiTarget = -1;
+    else {
+      s.logiTimer -= dt;
+      const cost = LOGISTICS.capCostPerSec * LOGISTICS.cycle;
+      if (s.logiTimer <= 0 && spend(s.cap, cost)) {
+        const c = LOGISTICS.cycle;
+        t.shield = Math.min(t.profile.shield, t.shield + LOGISTICS.shieldRepair * c);
+        t.armor = Math.min(t.profile.armor, t.armor + LOGISTICS.armorRepair * c);
+        t.cap.cap = Math.min(t.cap.capMax, t.cap.cap + LOGISTICS.capTransfer * c);
+        s.logiTimer = LOGISTICS.cycle;
+      }
+    }
+  }
+}
+function autoLogi(ships) {
+  let n = 0;
+  for (const s of ships) {
+    if (!s.alive || !s.modules.includes("logi")) continue;
+    const t = pickLogiTarget(ships, s);
+    if (t >= 0) {
+      s.logiTarget = t;
+      n++;
+    }
+  }
+  return n;
+}
+
+// shared/src/rng.ts
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next2() {
+    a = a + 1831565813 >>> 0;
+    let t = a;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// shared/src/sim/ship.ts
+var Ship = class {
+  id;
+  hull;
+  profile;
+  turret;
+  turretTimers;
+  x = 0;
+  z = 0;
+  vx = 0;
+  vz = 0;
+  /** 朝向（弧度），只影响观感与"是否顺航向开火" */
+  heading = 0;
+  /** 期望速度倍率（0..1），阵型/姿态会改它 */
+  throttle = 1;
+  /** 移动指令目标点（世界坐标）；hasMove 为 false 时原地不动 */
+  moveX = 0;
+  moveZ = 0;
+  hasMove = false;
+  stance = "standard";
+  shield;
+  armor;
+  structure;
+  cap;
+  ewar = createEwar();
+  targetId = -1;
+  /** 模块配装：默认按舰型给，后勤型护卫舰只带传电/传甲/传盾 */
+  team;
+  modules;
+  webTarget = -1;
+  paintTarget = -1;
+  ecmTarget = -1;
+  logiTarget = -1;
+  webTimer = 0;
+  paintTimer = 0;
+  ecmTimer = 0;
+  logiTimer = 0;
+  /** 航母补放舰载机的倒计时 */
+  droneTimer = 0;
+  /** 采矿驳船：矿舱、采集相位、目标矿带 */
+  cargo = 0;
+  minePhase = "idle";
+  fieldId = -1;
+  /** 跃迁：剩余秒数与终点（>0 时接管移动，速度 ×8） */
+  warpT = 0;
+  warpX = 0;
+  warpZ = 0;
+  variant;
+  /** 最后一次被击中的模拟时刻 */
+  lastHitAt = -1e9;
+  alive = true;
+  /** 本舰累计输出（战报用） */
+  damageDealt = 0;
+  constructor(id, hull, x, z, heading = 0, variant = "combat", team = 0) {
+    this.id = id;
+    this.hull = hull;
+    this.profile = HULLS[hull];
+    this.turret = TURRET[HULL_WEAPON[hull]];
+    this.turretTimers = new Float64Array(this.profile.turrets);
+    for (let i = 0; i < this.turretTimers.length; i++) this.turretTimers[i] = i * 0.35;
+    this.shield = this.profile.shield;
+    this.armor = this.profile.armor;
+    this.structure = this.profile.structure;
+    this.cap = createCapacitor(this.profile.capacitor, this.profile.capRecharge);
+    this.x = x;
+    this.z = z;
+    this.heading = heading;
+    this.variant = variant;
+    this.modules = variant === "logi" ? ["logi"] : variant === "miner" ? [] : HULL_MODULES[hull];
+    this.team = team;
+  }
+  /** 当前信号半径（含目标标记放大） */
+  get signature() {
+    return SIGNATURE[this.hull] * signatureMultiplier(this.ewar);
+  }
+  /** 当前最高速度（含停滞缠绕削减与姿态修正） */
+  get maxSpeed() {
+    return this.profile.speed * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
+  }
+  /** 姿态给出的火力 / 射程乘数 */
+  get stanceDamage() {
+    return STANCE[this.stance].damage;
+  }
+  get stanceRange() {
+    return STANCE[this.stance].range;
+  }
+  get capPercent() {
+    return this.cap.capMax > 0 ? this.cap.cap / this.cap.capMax : 0;
+  }
+  /** 每秒位移 + 电容回充 + 护盾回充 + EWAR 计时。武器结算在 World 里做。 */
+  step(dt, now) {
+    if (this.warpT > 0) {
+      const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);
+      const spd2 = this.profile.speed * boost;
+      this.vx = Math.cos(this.heading) * spd2;
+      this.vz = Math.sin(this.heading) * spd2;
+      this.x += this.vx * dt;
+      this.z += this.vz * dt;
+      this.warpT -= dt;
+      if (this.warpT <= 0) {
+        this.warpT = 0;
+        this.hasMove = false;
+        this.throttle = 0;
+      }
+      recharge(this.cap, dt);
+      tickEwar(this.ewar, dt);
+      return;
+    }
+    const spd = this.maxSpeed;
+    this.vx = Math.cos(this.heading) * spd;
+    this.vz = Math.sin(this.heading) * spd;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    recharge(this.cap, dt);
+    tickEwar(this.ewar, dt);
+    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.profile.shield) {
+      this.shield = Math.min(this.profile.shield, this.shield + this.profile.shield * SHIELD_RECHARGE_PER_SEC * dt);
+    }
+  }
+  /** 扣电开火，返回是否真的打出去了（电不够就是哑火） */
+  tryFire() {
+    return spend(this.cap, this.turret.capCost);
+  }
+  get isDead() {
+    return this.structure <= 0;
+  }
+};
+
+// shared/src/sim/scenario.ts
+var LAYOUT = [
+  ["battlecruiser", 0, 0],
+  ["cruiser", 0, -235],
+  ["cruiser", 0, 235],
+  ["carrier", -165, -60],
+  ["destroyer", -170, -330],
+  ["destroyer", -170, 300],
+  ["destroyer", -285, 120],
+  ["frigate", -300, -390],
+  ["frigate", -300, -180],
+  ["frigate", -300, 180],
+  ["frigate", -300, 390],
+  ["cruiser", -285, -60]
+];
+var LOGI_OFFSET = 430;
+var LOGI_Z = -760;
+var SIDE_BASE = 880;
+function spawnSide(world, baseX, team, rng) {
+  const dir = team === 0 ? 1 : -1;
+  const heading = team === 0 ? 0 : Math.PI;
+  const out = [];
+  for (const [hull, dx, dz] of LAYOUT) {
+    const x = baseX + dx * dir;
+    const z = dz + (rng() * 40 - 20);
+    const s = world.add(new Ship(world.ships.length, hull, x, z, heading, "combat", team));
+    out.push(s);
+  }
+  out.push(world.add(new Ship(world.ships.length, "frigate", baseX - LOGI_OFFSET * dir, LOGI_Z, heading, "logi", team)));
+  return out;
+}
+var ORE_FIELDS = [
+  { x: -2450, z: -1450, r: 560, total: 14e3 },
+  { x: 2500, z: 1400, r: 620, total: 18e3 }
+];
+var STATIONS = [
+  { team: 0, x: -880, z: -760 },
+  { team: 1, x: 880, z: 760 }
+];
+function spawnMiners(world, team) {
+  const st = STATIONS[team];
+  const dir = team === 0 ? 1 : -1;
+  const out = [];
+  for (let i = 0; i < 3; i++) {
+    const s = world.add(new Ship(
+      world.ships.length,
+      "frigate",
+      st.x - dir * (90 + i * 55),
+      st.z + (i - 1) * 70,
+      team === 0 ? 0 : Math.PI,
+      "miner",
+      team
+    ));
+    out.push(s);
+  }
+  return out;
+}
+function spawnScenario(world, seed = 7) {
+  const rng = mulberry32(seed);
+  spawnSide(world, -SIDE_BASE, 0, rng);
+  spawnSide(world, SIDE_BASE, 1, rng);
+  for (const st of STATIONS) {
+    world.stations[st.team] = { team: st.team, x: st.x, z: st.z };
+  }
+  ORE_FIELDS.forEach((f, i) => {
+    world.fields.push({ id: i, x: f.x, z: f.z, r: f.r, ore: f.total, total: f.total });
+  });
+  spawnMiners(world, 0);
+  spawnMiners(world, 1);
+}
+
+// shared/src/combat/tracking.ts
+function angularVelocity(distance, transversal) {
+  if (distance <= 1e-6) return 0;
+  return transversal / distance;
+}
+function hitChance(turret, distance, transversal, targetSig, locked = true) {
+  if (!locked) return 0;
+  const a = angularVelocity(distance, transversal);
+  const sigRatio = turret.sigRes / Math.max(1e-6, targetSig);
+  const angularTerm = a / Math.max(1e-6, turret.tracking) * sigRatio;
+  const rangeTerm = Math.max(0, distance - turret.optimal) / Math.max(1e-6, turret.falloff);
+  const exponent = angularTerm * angularTerm + rangeTerm * rangeTerm;
+  return Math.pow(0.5, exponent);
+}
+function damageQuality(roll, chance) {
+  const u = roll * (0.35 + 0.65 * (1 - chance));
+  return Math.pow(0.5, u * u * 2.2);
+}
+function transversalOf(dx, dz, distance, vx, vz) {
+  if (distance <= 1e-6) return 0;
+  const ux = dx / distance;
+  const uz = dz / distance;
+  return Math.abs(vx * uz - vz * ux);
+}
+
+// shared/src/sim/mining.ts
+function tickMining(world, dt) {
+  const ships = world.ships;
+  for (const s of ships) {
+    if (!s.alive || s.variant !== "miner") continue;
+    if (s.warpT > 0) continue;
+    const station = world.stations[s.team];
+    if (!station) continue;
+    if (s.cargo >= ECONOMY.cargo && s.minePhase !== "toStation") s.minePhase = "toStation";
+    if (s.minePhase === "idle" || s.minePhase === "toField") {
+      if (s.minePhase === "idle" || s.fieldId < 0) {
+        s.fieldId = pickField(world, s);
+        s.minePhase = "toField";
+      }
+      const f = world.fields[s.fieldId];
+      if (!f || f.ore <= 0) {
+        s.fieldId = pickField(world, s);
+        return;
+      }
+      const dx2 = f.x - s.x;
+      const dz2 = f.z - s.z;
+      const d2 = Math.hypot(dx2, dz2);
+      if (d2 > f.r * 0.9) {
+        s.heading = Math.atan2(dz2, dx2);
+        s.throttle = ECONOMY.minerSpeed;
+        s.hasMove = false;
+        return;
+      }
+      s.minePhase = "mining";
+    }
+    if (s.minePhase === "mining") {
+      const f = world.fields[s.fieldId];
+      if (!f || f.ore <= 0) {
+        s.minePhase = "toStation";
+        return;
+      }
+      const dx2 = s.x - f.x;
+      const dz2 = s.z - f.z;
+      const d2 = Math.max(1, Math.hypot(dx2, dz2));
+      const tangent = Math.atan2(dz2, dx2) + Math.PI / 2;
+      const inward = Math.atan2(-dz2, -dx2);
+      s.heading = tangent * 0.75 + inward * 0.25;
+      const orbitR = f.r * 0.86;
+      if (d2 > orbitR + 40) s.heading = Math.atan2(-dz2, -dx2);
+      s.throttle = ECONOMY.minerSpeed * 0.55;
+      s.hasMove = false;
+      const take = Math.min(ECONOMY.mineRate * dt, f.ore, ECONOMY.cargo - s.cargo);
+      s.cargo += take;
+      f.ore -= take;
+      if (s.cargo >= ECONOMY.cargo) s.minePhase = "toStation";
+      return;
+    }
+    const dx = station.x - s.x;
+    const dz = station.z - s.z;
+    const d = Math.hypot(dx, dz);
+    s.heading = Math.atan2(dz, dx);
+    s.throttle = ECONOMY.minerSpeed;
+    s.hasMove = false;
+    if (d < ECONOMY.dockRange) {
+      world.economy.ore[s.team] = (world.economy.ore[s.team] ?? 0) + s.cargo;
+      world.economy.mined[s.team] = (world.economy.mined[s.team] ?? 0) + s.cargo;
+      s.cargo = 0;
+      s.minePhase = "toField";
+    }
+  }
+  for (const w of world.wrecks) {
+    w.ttl -= dt;
+    if (w.ttl <= 0) continue;
+    for (const s of ships) {
+      if (!s.alive || s.variant !== "miner" || s.team !== w.team) continue;
+      if (Math.hypot(s.x - w.x, s.z - w.z) > ECONOMY.pickupRange) continue;
+      s.cargo += Math.min(w.amount, ECONOMY.cargo - s.cargo);
+      w.amount = 0;
+      w.ttl = 0;
+      break;
+    }
+  }
+  for (let i = world.wrecks.length - 1; i >= 0; i--) {
+    const w = world.wrecks[i];
+    if (w && (w.ttl <= 0 || w.amount <= 0)) world.wrecks.splice(i, 1);
+  }
+}
+function pickField(world, s) {
+  let best = 0;
+  let bestD = Infinity;
+  for (const f of world.fields) {
+    if (f.ore <= 0) continue;
+    const d = Math.hypot(f.x - s.x, f.z - s.z);
+    if (d < bestD) {
+      bestD = d;
+      best = f.id;
+    }
+  }
+  return best;
+}
+function dropCargo(world, s) {
+  if (s.variant !== "miner" || s.cargo <= 0) return;
+  world.wrecks.push({
+    x: s.x,
+    z: s.z,
+    amount: s.cargo * ECONOMY.dropRatio,
+    ttl: ECONOMY.wreckTtl,
+    team: s.team
+  });
+  s.cargo = 0;
+}
+
+// shared/src/sim/world.ts
+var EVENT_CAP2 = 512;
+var World = class {
+  ships = [];
+  stats = {
+    tick: 0,
+    shots: 0,
+    hits: 0,
+    kills: 0,
+    damage: 0,
+    shieldDamage: 0,
+    armorDamage: 0,
+    structureDamage: 0,
+    capStarvedTicks: 0
+  };
+  rng;
+  now = 0;
+  /** 舰载机/无人机中队（与舰船同一 tick 推进） */
+  drones = new DroneFleet();
+  /** 矿带、空间站与掉落的资源残骸 */
+  fields = [];
+  stations = [];
+  wrecks = [];
+  economy = { ore: [0, 0], mined: [0, 0] };
+  /** 本 tick 产生的开火事件 */
+  events = Array.from({ length: EVENT_CAP2 }, () => ({ fromId: 0, toId: 0, hit: false, quality: 0 }));
+  eventCount = 0;
+  /** 复用对象，避免每发命中都 new */
+  bd = createBreakdown();
+  constructor(seed = 1337) {
+    this.rng = mulberry32(seed);
+  }
+  add(ship) {
+    this.ships.push(ship);
+    return ship;
+  }
+  /** 推进一个固定 tick */
+  tick(dt = 1 / TICK_HZ) {
+    this.now += dt;
+    this.stats.tick++;
+    tickMining(this, dt);
+    this.eventCount = 0;
+    for (const s of this.ships) {
+      if (!s.alive) continue;
+      this.steer(s);
+      s.step(dt, this.now);
+    }
+    for (const s of this.ships) {
+      if (!s.alive) continue;
+      tickModules(this.ships, s, dt, this.rng);
+      if (s.hull === "carrier") {
+        s.droneTimer -= dt;
+        if (s.droneTimer <= 0 && this.drones.aliveOf(s.id) < 6) {
+          this.drones.spawnSquadron(s);
+          s.droneTimer = DRONES.relaunchDelay;
+        }
+      }
+    }
+    this.stats.kills += this.drones.tick(dt, this.ships, this.now);
+    for (const s of this.ships) {
+      if (!s.alive || s.targetId < 0) continue;
+      const t = this.ships[s.targetId];
+      if (!t || !t.alive) {
+        s.targetId = -1;
+        continue;
+      }
+      const dx = t.x - s.x;
+      const dz = t.z - s.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > s.profile.range * s.stanceRange) continue;
+      const rvx = t.vx - s.vx;
+      const rvz = t.vz - s.vz;
+      const transversal = transversalOf(dx, dz, dist, rvx, rvz);
+      const locked = s.ewar.jammed <= 0;
+      const timers = s.turretTimers;
+      for (let i = 0; i < timers.length; i++) {
+        const next2 = timers[i] - dt;
+        timers[i] = next2;
+        if (next2 > 0) continue;
+        if (!s.tryFire()) {
+          timers[i] = 0.2;
+          this.stats.capStarvedTicks++;
+          continue;
+        }
+        this.stats.shots++;
+        timers[i] = s.turret.cycle;
+        const chance = hitChance(s.turret, dist, transversal, t.signature, locked);
+        const roll = this.rng();
+        this.emitShot(s.id, t.id, roll <= chance, chance);
+        if (roll > chance) continue;
+        const q = damageQuality(this.rng(), chance);
+        const amount = s.turret.damage * q * s.stanceDamage;
+        applyDamage(t, amount, s.turret.damageType, this.now, this.bd);
+        this.stats.hits++;
+        this.stats.damage += this.bd.shield + this.bd.armor + this.bd.structure;
+        this.stats.shieldDamage += this.bd.shield;
+        this.stats.armorDamage += this.bd.armor;
+        this.stats.structureDamage += this.bd.structure;
+        s.damageDealt += this.bd.shield + this.bd.armor + this.bd.structure;
+        if (t.isDead && t.alive) {
+          t.alive = false;
+          t.targetId = -1;
+          dropCargo(this, t);
+          this.stats.kills++;
+        }
+      }
+    }
+  }
+  emitShot(fromId, toId, hit, chance) {
+    if (this.eventCount >= EVENT_CAP2) return;
+    const e = this.events[this.eventCount];
+    if (!e) return;
+    e.fromId = fromId;
+    e.toId = toId;
+    e.hit = hit;
+    e.quality = chance;
+    this.eventCount++;
+  }
+  /** 朝向移动目标点；到达后自动停船（RTS 的"到位"语义） */
+  steer(s) {
+    if (!s.hasMove) {
+      s.throttle = 0;
+      return;
+    }
+    const dx = s.moveX - s.x;
+    const dz = s.moveZ - s.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= s.profile.length * 0.35) {
+      s.hasMove = false;
+      s.throttle = 0;
+      return;
+    }
+    s.heading = Math.atan2(dz, dx);
+    s.throttle = 1;
+  }
+  /** 跑到指定模拟秒数，返回实际 tick 数 */
+  run(seconds) {
+    const ticks = Math.round(seconds * TICK_HZ);
+    for (let i = 0; i < ticks; i++) this.tick();
+    return ticks;
+  }
+  /** 一方的总有效血量（按电磁口径），用于估算交战胜负 */
+  fleetEhp(indices) {
+    let sum = 0;
+    for (const i of indices) {
+      const s = this.ships[i];
+      if (s && s.alive) sum += effectiveHp(s, s.turret.damageType);
+    }
+    return sum;
+  }
+};
+
+// server/src/room.ts
+var STEP = 1 / TICK_HZ;
+var LOBBY_GRACE = 2e4;
+var Room = class {
+  world;
+  seed;
+  peers = [];
+  aiTimer = 0;
+  tickTimer = 0;
+  nextPeerId = 1;
+  constructor(seed = 20261205) {
+    this.seed = seed;
+    this.world = new World(seed);
+    spawnScenario(this.world, seed);
+    this.advance(0);
+    this.advance(1);
+  }
+  /** 整块推进：保留开局间距整体平移，避免按舰长重排 line 阵把舰队拉成几公里 */
+  advance(team) {
+    const ships = this.world.ships.filter((s) => s.alive && s.team === team);
+    if (!ships.length) return;
+    const target = team === 0 ? -260 : 260;
+    let cx = 0;
+    let cz = 0;
+    for (const s of ships) {
+      cx += s.x;
+      cz += s.z;
+    }
+    cx /= ships.length;
+    cz /= ships.length;
+    const dx = target - cx;
+    if (Math.abs(dx) < 120) return;
+    const heading = team === 0 ? 0 : Math.PI;
+    for (const s of ships) {
+      s.moveX = s.x + dx;
+      s.moveZ = s.z + (0 - cz) * 0.5;
+      s.hasMove = true;
+      s.throttle = 1;
+      s.heading = heading;
+    }
+  }
+  /** 分配席位：有 token 且未过期就原座复归，否则给空位 */
+  join(ws, token) {
+    const now = Date.now();
+    let peer = token ? this.peers.find((p) => p.token === token) : void 0;
+    if (peer) {
+      peer.ws = ws;
+      peer.expires = 0;
+    } else {
+      const free = [0, 1].find((t) => !this.peers.some((p) => p.team === t && p.ws !== null));
+      const team = free ?? 0;
+      peer = {
+        id: this.nextPeerId++,
+        team,
+        token: `sf-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
+        ws,
+        expires: 0
+      };
+      this.peers = this.peers.filter((p) => p.ws !== null || p.expires > now);
+      this.peers.push(peer);
+    }
+    this.send(peer, {
+      t: "welcome",
+      playerId: peer.id,
+      team: peer.team,
+      token: peer.token,
+      seed: this.seed,
+      tick: this.world.stats.tick
+    });
+    this.sendSnapshot(peer);
+    this.broadcastPeers();
+    return peer;
+  }
+  leave(peer) {
+    peer.ws = null;
+    peer.expires = Date.now() + LOBBY_GRACE;
+    this.broadcastPeers();
+  }
+  /** 客户端消息入口：所有指令都要先过"这是不是你的船"这一关 */
+  onMessage(peer, msg) {
+    if (msg.t === "ping") {
+      this.send(peer, { t: "pong", ts: msg.ts });
+      return;
+    }
+    if (msg.t !== "cmd") return;
+    this.applyCmd(peer, msg.c);
+  }
+  mine(peer, ids) {
+    const out = [];
+    for (const id of ids) {
+      const s = this.world.ships[id];
+      if (s && s.alive && s.team === peer.team) out.push(s);
+    }
+    return out;
+  }
+  applyCmd(peer, c) {
+    const ships = this.mine(peer, c.ids);
+    if (!ships.length) return;
+    if (c.k === "move") {
+      issueMove(ships, c.x, c.z, c.heading, c.formation);
+      for (const s of ships) {
+        s.throttle = 1;
+      }
+    } else if (c.k === "attack") {
+      const t = this.world.ships[c.target];
+      if (t && t.alive && t.team !== peer.team) issueAttack(ships, c.target);
+    } else if (c.k === "stance") {
+      for (const s of ships) applyStance([s], c.stance);
+    } else if (c.k === "module") {
+      const t = this.world.ships[c.target];
+      if (t && t.alive && t.team !== peer.team) issueModule(ships, c.target, c.kind);
+    } else if (c.k === "logi") {
+      autoLogi(ships);
+    } else if (c.k === "mine") {
+      for (const s of ships) {
+        if (s.variant !== "miner") continue;
+        s.fieldId = c.field;
+        s.minePhase = "toField";
+      }
+    } else if (c.k === "warp") {
+      issueWarp(ships, c.x, c.z);
+    }
+  }
+  /** 30Hz 权威步进；AI 每秒做一次索敌与阵位修正，2 秒补一次跃迁式推进 */
+  step() {
+    this.world.tick(STEP);
+    this.tickTimer += STEP;
+    if (this.tickTimer >= 1 / 10) {
+      this.tickTimer = 0;
+      this.broadcastSnapshot();
+    }
+    this.aiTimer += STEP;
+    if (this.aiTimer < 1) return;
+    this.aiTimer = 0;
+    this.autoTarget(0);
+    this.autoTarget(1);
+    if (Math.floor(this.world.now) % 3 !== 0) return;
+    this.advance(1);
+    this.aiEwar();
+  }
+  autoTarget(team) {
+    for (const s of this.world.ships) {
+      if (!s.alive || s.team !== team) continue;
+      if (s.targetId >= 0 && this.world.ships[s.targetId]?.alive) continue;
+      let best = -1;
+      let bestD = Infinity;
+      for (const o of this.world.ships) {
+        if (!o.alive || o.team === team) continue;
+        const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = o.id;
+        }
+      }
+      s.targetId = best;
+      if (best >= 0) issueAttack([s], best);
+    }
+  }
+  /** 敌方 AI 的电子战：专挑我方重舰上 Web / ECM，让玩家的电容管理开始难受 */
+  aiEwar() {
+    const targets = this.world.ships.filter((s) => s.alive && s.team === 0);
+    const heavy = targets.sort((a, b) => b.profile.length - a.profile.length)[0];
+    if (!heavy) return;
+    const ecm = this.world.ships.filter((s) => s.alive && s.team === 1 && s.modules.includes("ecm"));
+    if (ecm.length) issueModule(ecm, heavy.id, "ecm");
+    const web = this.world.ships.filter((s) => s.alive && s.team === 1 && s.modules.includes("web"));
+    if (web.length) issueModule(web, heavy.id, "web");
+    const logi = this.world.ships.filter((s) => s.alive && s.team === 1 && s.modules.includes("logi"));
+    if (logi.length) autoLogi(logi);
+  }
+  send(peer, msg) {
+    if (peer.ws && peer.ws.readyState === 1) peer.ws.send(JSON.stringify(msg));
+  }
+  sendSnapshot(peer) {
+    if (!peer.ws || peer.ws.readyState !== 1) return;
+    const snap = encode(this.world);
+    peer.ws.send(JSON.stringify({ t: "snap", ...snap }));
+  }
+  broadcastSnapshot() {
+    const snap = encode(this.world);
+    const raw = JSON.stringify({ t: "snap", ...snap });
+    for (const p of this.peers) {
+      if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
+    }
+  }
+  broadcastPeers() {
+    const online = this.peers.filter((p) => p.ws !== null).length;
+    const raw = JSON.stringify({ t: "peers", n: online });
+    for (const p of this.peers) {
+      if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
+    }
+  }
+  status() {
+    return { tick: this.world.stats.tick, peers: this.peers.filter((p) => p.ws !== null).length, ships: this.world.ships.length };
+  }
+};
+
+// server/src/index.ts
+var PORT = Number(process.env.PORT ?? 8787);
+var room = new Room();
+var peers = /* @__PURE__ */ new WeakMap();
+var http = createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, ...room.status(), hz: TICK_HZ }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+var wss = new WebSocketServer({ server: http });
+wss.on("connection", (ws) => {
+  let peer = null;
+  ws.on("message", (buf) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(buf));
+    } catch {
+      return;
+    }
+    if (msg.t === "hello") {
+      peer = room.join(ws, msg.token);
+      peers.set(ws, peer);
+      return;
+    }
+    if (peer) room.onMessage(peer, msg);
+  });
+  ws.on("close", () => {
+    const p = peers.get(ws);
+    if (p) room.leave(p);
+  });
+  ws.on("error", () => {
+  });
+});
+var step = 1e3 / TICK_HZ;
+var next = performance.now();
+setInterval(() => {
+  room.step();
+  next += step;
+  const lag = performance.now() - next;
+  if (lag > step * 3) next = performance.now();
+}, step);
+http.listen(PORT, () => {
+  console.log(`[starfall] authoritative server on ws://0.0.0.0:${PORT} @ ${TICK_HZ}Hz`);
+});

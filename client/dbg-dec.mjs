@@ -1,0 +1,12 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9412','--window-size=800,600','about:blank'],{stdio:'ignore'});
+await sleep(1200);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9412',defaultViewport:{width:800,height:600}});
+const p=await br.newPage();
+p.on('console',(m)=>{ if(m.text().includes('DECIM')||m.text().includes('simplify')) console.log(m.text()); });
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'load',timeout:90000});
+await p.waitForFunction('window.__ready===true',{timeout:160000});
+await sleep(800);
+await br.close(); chrome.kill();

@@ -1,0 +1,22 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const port=9555;
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader',`--remote-debugging-port=${port}`,'--user-data-dir=/tmp/cr-dbg','--window-size=1440,900','about:blank'],{stdio:'ignore'});
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+await sleep(3000);
+const b=await puppeteer.connect({browserURL:`http://127.0.0.1:${port}`,defaultViewport:{width:1440,height:900}});
+const p=await b.newPage();
+p.on('pageerror',e=>console.log('ERR',e.message));
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'load'});
+await p.waitForFunction('window.__ready===true',{timeout:90000});
+const r=await p.evaluate(()=>{
+  const A=window.__battle;
+  A.selectAll();
+  A.setFormation('wedge');
+  const before=A.world.ships.slice(0,4).map(s=>[s.id,Math.round(s.x),Math.round(s.z),Math.round(s.moveX),Math.round(s.moveZ),s.hasMove,s.throttle]);
+  return {sel: A.selected.length, before};
+});
+console.log(JSON.stringify(r));
+const r2=await p.evaluate(()=>{ const A=window.__battle; A.fastForward(3); return A.world.ships.slice(0,4).map(s=>[s.id,Math.round(s.x),Math.round(s.z),s.hasMove,s.throttle]);});
+console.log(JSON.stringify(r2));
+await b.disconnect(); chrome.kill('SIGKILL'); process.exit(0);

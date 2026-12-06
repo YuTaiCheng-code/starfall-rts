@@ -1,0 +1,14 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const chrome = spawn('chromium', ['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9334','--window-size=1440,900','about:blank'], {stdio:'ignore'});
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+await sleep(1500);
+const b = await puppeteer.connect({browserURL:'http://127.0.0.1:9334', defaultViewport:{width:1440,height:900}});
+const p = await b.newPage();
+p.on('console', m=>console.log('[c]', m.text()));
+p.on('pageerror', e=>console.log('[e]', e.message));
+await p.goto('http://localhost:8100/?shot=lineup',{waitUntil:'load'});
+await p.waitForFunction('window.__ready===true',{timeout:180000,polling:500});
+await sleep(500);
+await p.screenshot({path:'/home/user/Doubao/chats/38458510430332930/starfall-rts/shots/_dbg.png'});
+await b.disconnect(); chrome.kill('SIGKILL'); process.exit(0);

@@ -1,0 +1,13 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9404','--window-size=1440,900','about:blank'],{stdio:'ignore'});
+await sleep(1200);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9404',defaultViewport:{width:1440,height:900}});
+const p=await br.newPage();
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'load',timeout:90000});
+await p.waitForFunction('window.__ready===true',{timeout:120000});
+await p.evaluate(()=>{const b=window.__battle;b.offline();b.focus(0,0,1500,0.95);b.fastForward(6);b.quality(0.55,false,2);});
+await sleep(3000);
+console.log('probe', JSON.stringify(await p.evaluate(()=>({p:window.__battle.probe(),q:window.__battle.qualityState(),st:window.__battle.stats()}))));
+await br.close(); chrome.kill();

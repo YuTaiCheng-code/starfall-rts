@@ -1,0 +1,18 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const port = 9391;
+const flags = process.argv.slice(2);
+const chrome = spawn('chromium', ['--no-sandbox','--user-data-dir=/tmp/cr-gl','--remote-debugging-port='+port,'--window-size=1440,900', ...flags],{stdio:'ignore', env:{...process.env, DISPLAY: ':99'}});
+const sleep = (ms) => new Promise(r=>setTimeout(r,ms));
+await sleep(2500);
+const browser = await puppeteer.connect({browserURL:`http://127.0.0.1:${port}`,defaultViewport:{width:1440,height:900}});
+const page = await browser.newPage();
+page.on('pageerror',(e)=>console.log('[err]',e.message));
+await page.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'load',timeout:90000});
+await page.waitForFunction('window.__ready === true',{timeout:120000,polling:300});
+const gpu = await page.evaluate(()=>{ const c=document.querySelector('canvas'); const gl=c.getContext('webgl2'); const d=gl.getExtension('WEBGL_debug_renderer_info'); return d? gl.getParameter(d.UNMASKED_RENDERER_WEBGL):'n/a'; });
+console.log('GPU', gpu);
+await page.evaluate(()=>{ window.__battle.fastForward(6); window.__battle.focus(0,0,1100,0.9); window.__battle.perf(1,false); window.__battle.lod(2); });
+await sleep(1500);
+console.log('fps@1440 lod2 nobloom', (await page.evaluate(()=>window.__fps())).toFixed(1));
+await browser.close(); chrome.kill();

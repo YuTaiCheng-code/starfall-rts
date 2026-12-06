@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STARFALL // TACTICAL COMMAND</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23070A0F'/%3E%3Crect x='5' y='2' width='6' height='12' fill='%23FFB000'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --void:#070A0F;--hull:#1A2028;--amber:#FFB000;--data:#35D0C0;--danger:#FF4D3D;
+    --line:rgba(255,176,0,.22);--dim:#7d8f9e;--ink:#c7d2dc;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--void);color:var(--ink);overflow:hidden;
+    font:14px/1.45 "DejaVu Sans Mono",ui-monospace,monospace;user-select:none}
+  canvas{display:block}
+
+  .panel{background:linear-gradient(180deg,rgba(26,32,40,.82),rgba(9,13,18,.93));
+    border:1px solid var(--line);position:absolute;
+    clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px))}
+  .panel::after{content:'';position:absolute;inset:3px;border:1px solid rgba(255,176,0,.1);pointer-events:none;clip-path:inherit}
+
+  .bhud{position:fixed;inset:0;pointer-events:none}
+  .bhud .panel{pointer-events:auto}
+
+  /* 左上：指挥标题 */
+  .cmd{left:22px;top:20px;padding:14px 20px 13px;min-width:392px}
+  .cmd h1{font-size:19px;letter-spacing:.2em;color:var(--amber);font-weight:600;white-space:nowrap}
+  .cmd .rule{height:2px;margin:10px 0 9px;background:repeating-linear-gradient(90deg,var(--amber) 0 10px,transparent 10px 16px);opacity:.8}
+  .cmd .meta{display:flex;gap:18px;font-size:11.5px;color:var(--dim);letter-spacing:.1em}
+  .ore{display:flex;gap:8px;align-items:baseline;margin-top:11px;padding-top:9px;border-top:1px solid rgba(255,176,0,.22);font-family:var(--mono)}
+  .ore span{font-size:10px;letter-spacing:.16em;color:#5f7383}
+  .ore b{font-size:18px;color:#ffb000;min-width:62px;letter-spacing:.02em}
+  .ore i{font-size:10px;color:#35d0c0;font-style:normal}
+  .ore .ho{margin-left:12px}
+  .ore .foe{font-size:14px;color:#ff4d3d;min-width:44px}
+
+  /* 右上：兵力对比 */
+  .force{right:22px;top:20px;padding:12px 18px;min-width:300px}
+  .force .row{display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;letter-spacing:.1em;color:var(--dim)}
+  .force .row b{font-size:22px;letter-spacing:.06em;font-weight:600}
+  .force .fr b{color:var(--data)}
+  .force .ho b{color:var(--danger)}
+  .force .bar{height:5px;margin-top:6px;background:rgba(255,255,255,.08);position:relative;overflow:hidden}
+  .force .bar i{position:absolute;inset:0 auto 0 0;background:var(--data)}
+  .force .bar.e i{background:var(--danger)}
+
+  /* 左下：选中编队 */
+  .sel{left:22px;bottom:96px;width:392px;padding:10px 14px 12px}
+  .sel .h{display:flex;justify-content:space-between;font-size:10.5px;letter-spacing:.14em;color:var(--dim);margin-bottom:8px}
+  .sel .h b{color:var(--amber);font-weight:600;letter-spacing:.1em}
+  .sel .h .all{background:none;border:1px solid rgba(255,176,0,.4);color:var(--amber);
+    font:inherit;font-size:9.5px;letter-spacing:.1em;padding:2px 7px;cursor:pointer;margin-left:8px}
+  .sel .h .all:hover{background:var(--amber);color:var(--void)}
+  .sel .list{display:flex;flex-direction:column;gap:5px;max-height:196px;overflow:hidden}
+  .sel .u{display:grid;grid-template-columns:96px 1fr 46px;gap:8px;align-items:center;font-size:11px;color:var(--dim)}
+  .sel .u .n{color:var(--data);letter-spacing:.06em;font-size:10.5px}
+  .sel .u .hp{height:7px;position:relative;background:rgba(255,255,255,.07)}
+  .sel .u .hp i{position:absolute;top:0;bottom:0;left:0}
+  .sel .u .hp .s{background:#5fb8ff}
+  .sel .u .hp .a{background:var(--amber)}
+  .sel .u .hp .t{background:var(--danger)}
+  .sel .u .v{text-align:right;font-size:10px}
+  .sel .empty{font-size:11px;color:#5f7383;letter-spacing:.1em;padding:10px 0}
+
+  /* 底部中：阵型/姿态 */
+  .orders{left:50%;transform:translateX(-50%);bottom:22px;padding:9px 12px;display:flex;flex-wrap:wrap;justify-content:center;gap:9px;align-items:center;max-width:1250px}
+  .orders .grp{display:flex;gap:6px;align-items:center}
+  .orders .lbl{font-size:10px;letter-spacing:.16em;color:#5f7383;margin-right:2px}
+  .ob.ew{color:#35d0c0;border-color:rgba(53,208,192,.32)}
+  .ob.ew.on{background:var(--data);color:var(--void);border-color:var(--data)}
+  .ob{padding:5px 8px;font-size:10px;letter-spacing:.09em;color:var(--dim);
+    border:1px solid rgba(255,255,255,.12);background:rgba(10,14,19,.6);cursor:pointer}
+  .ob.on{background:var(--amber);color:var(--void);border-color:var(--amber);font-weight:700}
+  .ob.st.on{background:var(--data);color:var(--void);border-color:var(--data)}
+  .orders .sep{width:1px;height:22px;background:rgba(255,255,255,.12)}
+
+  /* 右下：目标情报 */
+  .tgt{right:22px;bottom:22px;width:330px;padding:11px 15px 13px;display:none}
+  .tgt .n{font-size:13px;color:var(--danger);letter-spacing:.1em}
+  .tgt .c{font-size:10.5px;color:var(--dim);margin-top:3px;letter-spacing:.1em}
+  .tgt .rows{margin-top:9px;display:flex;flex-direction:column;gap:4px}
+  .tgt .r{display:grid;grid-template-columns:36px 1fr 54px;gap:8px;font-size:10px;color:var(--dim);align-items:center}
+  .tgt .r .bar{height:6px;background:rgba(255,255,255,.07);position:relative}
+  .tgt .r .bar i{position:absolute;inset:0 auto 0 0}
+  .tgt .r .bar .s{background:#5fb8ff}.tgt .r .bar .a{background:var(--amber)}.tgt .r .bar .t{background:var(--danger)}
+  .tgt .r .bar .cp{background:var(--data)}
+
+  /* 舰船浮动血条层 */
+  #bars{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+  .ubar{position:absolute;width:96px;transform:translate(-50%,0);display:none;
+    height:2px;background:rgba(0,0,0,.55);box-shadow:0 0 0 1px rgba(0,0,0,.4);opacity:.9}
+  .ubar i{position:absolute;height:2px;left:0;bottom:0}
+  .ubar .bg{display:none}
+  .ubar .sh{background:#5fb8ff}
+  .ubar .ar{background:var(--amber);bottom:0}
+  .ubar .st{background:var(--danger)}
+  .ubar .cp{background:var(--data);bottom:-3px;height:1px;opacity:.9}
+
+  /* 框选矩形 */
+  #box{position:fixed;border:1px solid var(--amber);background:rgba(255,176,0,.08);display:none;pointer-events:none}
+
+  /* 操作提示 */
+  #hint{position:fixed;right:22px;top:250px;width:300px;font-size:10px;line-height:1.9;color:#5f7383;
+    letter-spacing:.08em;text-align:right;pointer-events:none}
+
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    font-size:13px;letter-spacing:.3em;color:var(--amber);background:rgba(7,10,15,.92);z-index:50}
+  #fps{position:fixed;right:24px;top:193px;font-size:10px;letter-spacing:.12em;color:#42525f;text-align:right}
+  #toast{position:fixed;left:50%;top:96px;transform:translateX(-50%);font-size:11px;letter-spacing:.18em;
+    color:var(--amber);opacity:0;transition:opacity .18s;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="bhud">
+  <div class="panel cmd">
+    <h1>STARFALL // TACTICAL COMMAND</h1>
+    <div class="rule"></div>
+    <div class="meta"><span>SECTOR 7 · DEEP VOID</span><span id="clock">T+00:00</span><span>30 HZ AUTHORITY</span></div>
+    <div class="ore"><span>ORE</span><b id="oreVal">00000</b><i id="oreRate">+0/s</i><span class="ho">HOSTILE</span><b id="oreFoe" class="foe">00000</b></div>
+  </div>
+
+  <div class="panel force">
+    <div class="row fr"><span>FRIENDLY</span><b id="frN">0</b></div>
+    <div class="bar"><i id="frB" style="width:100%"></i></div>
+    <div class="row ho" style="margin-top:8px"><span>HOSTILE</span><b id="hoN">0</b></div>
+    <div class="bar e"><i id="hoB" style="width:100%"></i></div>
+    <div class="row" style="margin-top:8px;color:#7d8f9e"><span>DRONES / SQUADRON</span><b id="drN" style="font-size:14px;color:#35d0c0">0/0</b></div>
+    <div id="netLine" style="margin-top:7px;font-size:11px;letter-spacing:.12em;color:#5f7383">LINK OFFLINE</div>
+  </div>
+
+  <div class="panel sel">
+    <div class="h"><span>SELECTED GROUP</span><span><b id="selN">0 UNITS</b><button class="all" id="selAll">ALL</button></span></div>
+    <div class="list" id="selList"></div>
+  </div>
+
+  <div class="panel orders">
+    <div class="grp"><span class="lbl">FORMATION</span>
+      <div class="ob on" data-f="line">LINE 1</div>
+      <div class="ob" data-f="wedge">WEDGE 2</div>
+      <div class="ob" data-f="sphere">SPHERE 3</div>
+      <div class="ob" data-f="column">COLUMN 4</div>
+    </div>
+    <div class="sep"></div>
+    <div class="grp"><span class="lbl">STANCE</span>
+      <div class="ob st on" data-s="standard">STANDARD R</div>
+      <div class="ob st" data-s="evade">EVADE Q</div>
+      <div class="ob st" data-s="siege">SIEGE W</div>
+      <div class="ob st" data-s="orbit">ORBIT E</div>
+    </div>
+    <div class="sep"></div>
+    <div class="grp"><span class="lbl">EWAR</span>
+      <div class="ob ew" data-e="web">WEB Z</div>
+      <div class="ob ew" data-e="paint">PAINT X</div>
+      <div class="ob ew" data-e="ecm">ECM C</div>
+      <div class="ob ew" data-e="logi">LOGI V</div>
+    </div>
+  </div>
+
+  <div class="panel tgt" id="tgt">
+    <div class="n" id="tgName">—</div>
+    <div class="c" id="tgClass">—</div>
+    <div class="c" id="tgStat" style="color:#35d0c0;margin-top:5px;min-height:16px">—</div>
+    <div class="rows">
+      <div class="r"><span>SHD</span><div class="bar"><i class="s" id="tgS"></i></div><span id="tgSV">—</span></div>
+      <div class="r"><span>ARM</span><div class="bar"><i class="a" id="tgA"></i></div><span id="tgAV">—</span></div>
+      <div class="r"><span>STR</span><div class="bar"><i class="t" id="tgT"></i></div><span id="tgTV">—</span></div>
+      <div class="r"><span>CAP</span><div class="bar"><i class="cp" id="tgC"></i></div><span id="tgCV">—</span></div>
+    </div>
+  </div>
+
+  <div id="hint">
+    左键拖拽 = 框选 · 右键 = 移动/攻击<br>
+    1-4 阵型 · Q/W/E 姿态 · F 集火最近敌舰<br>
+    WASD 平移 · 滚轮缩放 · 中键拖动
+  </div>
+  <div id="bars"></div>
+  <div id="box"></div>
+  <div id="fps">— FPS</div>
+  <div id="toast"></div>
+  <div id="loading">LINKING SENSOR GRID …</div>
+</div>
+<script type="module" src="./battle.js"></script>
+</body>
+</html>

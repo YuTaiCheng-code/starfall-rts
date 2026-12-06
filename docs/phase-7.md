@@ -46,5 +46,5 @@
 
 ## 6. 门禁
 - `tsc`（client / server / shared）零错误，sim 单测 21 项全过。
-- 单文件：`battle.ts` 398 行、`dock.ts` 187 行、`blueprint.ts` 128 行、`balance.ts` 362 行。
+- 单文件：`battle.ts` 398 行、`dock.ts` 152 行、`blueprint.ts` 82 行、`balance.ts` 362 行。
 - 所有数值进 `balance.ts`，UI 卡片从 `MODELS` 直接渲染，新增型号不改 UI 代码。

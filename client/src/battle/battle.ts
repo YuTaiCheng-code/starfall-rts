@@ -15,7 +15,7 @@ import { FxBus } from './fxbus';
 import { Hud } from './hud';
 import { bindInput } from './input';
 import { DroneLayer } from './droneview';
-import { BeltLayer } from './beltview';
+import { BeltLayer, loadRockGeometry } from './beltview';
 import { StarMap } from './starmap';
 import { Perf } from './perf';
 import { Ship } from '../../../shared/src/sim/ship';
@@ -310,7 +310,7 @@ async function boot(): Promise<void> {
 
   loadProgress();
   spawnScenario(world, SCN_SEED);
-  belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate);
+  belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate, await loadRockGeometry());
   starmap.setWorld(world, 0);
   starmap.onSelect = (ids) => selectIds(ids);
   starmap.onWarp = fieldOrders.warp;

@@ -128,7 +128,7 @@ function makeProxy(hull: HullClass, far: THREE.Group, lib: MatLib): THREE.Group 
  * 远模减面：把 LOD2 的三角面压到约 5%，保证 80 舰同屏时仍是几十万面而不是几千万。
  * 只对远模型做，近/中模保留原始 PBR 细节。
  */
-function decimateGroup(group: THREE.Group, ratio: number): void {
+export function decimateGroup(group: THREE.Group, ratio: number): void {
   const meshes: THREE.Mesh[] = [];
   group.traverse((o) => {
     const m = o as THREE.Mesh;

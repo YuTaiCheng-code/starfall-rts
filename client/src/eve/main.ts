@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createBattleScene } from '../battle/scene';
 import { createMaterials } from '../showcase/materials';
-import { loadPrototypes, createView, updateLod, type ShipView, type HullProto } from '../battle/fleet';
+import { loadPrototypes, createView, updateLod, decimateGroup, type ShipView, type HullProto } from '../battle/fleet';
 import { World } from '../../../shared/src/sim/world';
 import { MODELS, type ModelId, type HullClass } from '../../../shared/src/balance';
 import { Fx } from '../battle/fx';
 import { FxBus } from '../battle/fxbus';
-import { BeltLayer } from '../battle/beltview';
+import { BeltLayer, loadRockGeometry } from '../battle/beltview';
 import { NetClient } from '../battle/net';
 import { Perf } from '../battle/perf';
 import { gate } from '../auth';
@@ -31,6 +31,7 @@ let myId = -1;
 let pilot: PilotState | null = null;
 let target: Target | null = null;
 let stationView: ShipView | null = null;
+let stationRoot: THREE.Object3D | null = null;
 let social: AllyInfo[] = [];
 let meCorp: AllyInfo | null = null;
 const keys = new Set<string>();
@@ -263,14 +264,12 @@ function frame(): void {
   fx.update(dt);
 
   syncViews();
-  if (stationView) {
-    stationView.root.rotation.y += dt * 0.012;
-    stationView.root.visible = true;
-  }
+  if (stationRoot) { stationRoot.rotation.y += dt * 0.004; stationRoot.visible = !document.body.classList.contains('docked'); }
   belt?.update(dt);
   if (document.body.classList.contains('docked')) {
-    // 站内界面是纯 DOM：停靠时冻结 3D 渲染，把帧率留给 UI
+    // 站内界面是纯 DOM：停靠时冻结 3D 渲染并清空画布，把帧率留给 UI
     scene.stage.renderer.info.reset();
+    scene.stage.renderer.clear();
   } else if (perf.value) {
     // EVE 视角重在舰船与 HUD：关掉 Bloom/ACES 合成，直接走轻量前向渲染
     scene.stage.renderer.info.reset();
@@ -327,7 +326,7 @@ function renderHud(): void {
       closeDock(); document.body.classList.remove('docked'); cam.dist = 240;
       if (wasDocked) {
         wasDocked = false;
-        const s = world.ships[p.shipId];
+        const s = p.shipId !== undefined ? world.ships[p.shipId] : undefined;
         if (s) cam.focus.set(s.x, 0, s.z);
       }
     }
@@ -678,31 +677,34 @@ async function boot(): Promise<void> {
   });
   loading.style.display = 'none';
 
-  belt = new BeltLayer(scene.stage.scene, world, lib.mats.hullMetal, lib.mats.armorPlate);
+  belt = new BeltLayer(scene.stage.scene, world, lib.mats.hullMetal, lib.mats.armorPlate, await loadRockGeometry());
 
-  // 空间站：把航母资产放大成一座 500m 级停靠平台
-  stationView = createView(protos.value.carrier, -1, 'player');
-  stationView.root.scale.setScalar(1.7);
-  stationView.root.rotation.y = 0.6;
-  stationView.root.position.set(0, 20, 0);
-  stationView.hi.visible = false; stationView.mid.visible = false; stationView.far.visible = true; stationView.proxy.visible = false;
-  scene.stage.scene.add(stationView.root);
-  // 停靠环 + 航道灯
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(250, 8, 8, 96),
-    new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.22 }),
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 6;
-  scene.stage.scene.add(ring);
-  const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(370, 40, 24),
-    new THREE.MeshBasicMaterial({ color: 0x35d0c0, wireframe: true, transparent: true, opacity: 0.055 }),
-  );
-  halo.position.y = 20;
-  scene.stage.scene.add(halo);
-
-  // 站体使用航母的远模（约 1k 三角面），避免 560m 母舰高模把软渲染压到 0 FPS
+  // 空间站：使用外网下载的 Mothership_MS001.glb（不再用任何几何体拼装）
+  const stationDoc = await new GLTFLoader().loadAsync('./assets/models/runtime/Mothership_MS001.glb');
+  const stationRootObj = stationDoc.scene;
+  const box = new THREE.Box3().setFromObject(stationRootObj);
+  const size = box.getSize(new THREE.Vector3());
+  const k = 470 / Math.max(size.x, size.z, 1e-6);
+  stationRootObj.scale.setScalar(k);
+  stationRootObj.updateMatrixWorld(true);
+  const b2 = new THREE.Box3().setFromObject(stationRootObj);
+  const c = new THREE.Vector3(); b2.getCenter(c);
+  stationRootObj.position.set(-c.x, -c.y + 30, -c.z);
+  stationRootObj.rotation.y = 0.4;
+  decimateGroup(stationRootObj, 0.14);
+  stationRootObj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const src = Array.isArray(m.material) ? m.material[0] : m.material;
+    if (src && (src as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+      const mat = src as THREE.MeshStandardMaterial;
+      mat.color.multiplyScalar(0.55);
+      mat.emissive = new THREE.Color(0x0a1418);
+      mat.emissiveIntensity = 0.55;
+    }
+  });
+  scene.stage.scene.add(stationRootObj);
+  stationRoot = stationRootObj;
 
   scene.rig.dist = 400;
 

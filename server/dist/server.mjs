@@ -123,13 +123,6 @@ var TURRET = {
   large: { size: "large", sigRes: 400, tracking: 0.075, optimal: 7600, falloff: 2600, damage: 130, cycle: 7.4, capCost: 26, damageType: "em" },
   capital: { size: "capital", sigRes: 1200, tracking: 0.032, optimal: 9800, falloff: 3400, damage: 240, cycle: 9.5, capCost: 62, damageType: "explosive" }
 };
-var HULL_WEAPON = {
-  frigate: "small",
-  destroyer: "medium",
-  cruiser: "large",
-  battlecruiser: "capital",
-  carrier: "medium"
-};
 var LOGISTICS = {
   shieldRepair: 95,
   armorRepair: 80,
@@ -143,13 +136,6 @@ var MODULE = {
   paint: { range: 7800, cycle: 4, capCost: 14, label: "\u76EE\u6807\u6807\u8BB0" },
   ecm: { range: 7e3, cycle: 9, capCost: 60, label: "\u7535\u5B50\u5E72\u6270" },
   logi: { range: 6200, cycle: 2.4, capCost: 16, label: "\u540E\u52E4\u7EF4\u4FEE" }
-};
-var HULL_MODULES = {
-  frigate: ["web", "logi"],
-  destroyer: ["paint"],
-  cruiser: ["ecm", "paint"],
-  battlecruiser: ["ecm"],
-  carrier: ["paint"]
 };
 var DRONES = {
   interceptor: { hp: 90, speed: 620, range: 240, damage: 16, cycle: 1.3, type: "kinetic" },
@@ -175,6 +161,278 @@ var ECONOMY = {
   pickupRange: 140,
   /** 残骸存在时长（秒） */
   wreckTtl: 120
+};
+var MODELS = {
+  AH350: {
+    id: "AH350",
+    name: "AH-350 \u901A\u7528\u62A4\u536B\u8230",
+    hull: "frigate",
+    role: "\u901A\u7528\u62A4\u536B",
+    tag: "\u62C9\u626F / \u4FA6\u5BDF",
+    desc: "\u5747\u8861\u7684\u4FA6\u5BDF\u4E0E\u9A9A\u6270\u5E73\u53F0\uFF0C\u9AD8\u673A\u52A8\uFF0C\u8D1F\u8D23\u5F00\u89C6\u91CE\u548C\u628A\u654C\u4EBA\u62D6\u8FDB\u4E3B\u529B\u706B\u529B\u5708\u3002",
+    unlock: "start",
+    cost: 120,
+    buildTime: 22,
+    shield: 900,
+    armor: 1400,
+    structure: 1100,
+    capacitor: 340,
+    recharge: 12,
+    speed: 172,
+    agility: 0.44,
+    turret: "small",
+    turrets: 4,
+    damage: 30,
+    cycle: 3.6,
+    range: 4200,
+    modules: ["web", "logi"],
+    pdc: 0.15,
+    hangar: 0,
+    tp: ["++ \u706B\u70AE\u4F24\u5BB3", "++ \u62A4\u76FE\u56DE\u5145", "++ \u7535\u5BB9\u5BB9\u91CF"]
+  },
+  AH360: {
+    id: "AH360",
+    name: "AH-360 \u9632\u7A7A\u62A4\u536B\u8230",
+    hull: "frigate",
+    role: "\u8230\u961F\u9632\u7A7A",
+    tag: "\u514B\u5236\u5BFC\u5F39 / \u8230\u8F7D\u673A",
+    desc: "\u516D\u95E8\u9AD8\u5C04\u901F\u5C0F\u70AE + \u70B9\u9632\u5FA1\u9635\u5217\uFF0C\u5BFC\u5F39\u4E0E\u8230\u8F7D\u673A\u8FDB\u5165 3.6km \u5C31\u4F1A\u88AB\u6495\u788E\uFF0C\u4F46\u6253\u4E0D\u52A8\u91CD\u7532\u3002",
+    unlock: "kill",
+    cost: 140,
+    buildTime: 24,
+    shield: 980,
+    armor: 1500,
+    structure: 1150,
+    capacitor: 320,
+    recharge: 11,
+    speed: 160,
+    agility: 0.4,
+    turret: "small",
+    turrets: 6,
+    damage: 22,
+    cycle: 1.8,
+    range: 3600,
+    modules: ["paint"],
+    pdc: 0.55,
+    hangar: 0,
+    tp: ["++ \u70B9\u9632\u5FA1\u6548\u7387", "++ \u88C5\u7532\u539A\u5EA6", "++ \u8FFD\u8E2A\u901F\u5EA6"]
+  },
+  AH370: {
+    id: "AH370",
+    name: "AH-370 \u7535\u5B50\u6218\u62A4\u536B\u8230",
+    hull: "frigate",
+    role: "\u7535\u5B50\u538B\u5236",
+    tag: "ECM / WEB \u6293\u4EBA",
+    desc: "\u706B\u529B\u8D2B\u5F31\uFF0C\u4F46\u5E26 ECM \u4E0E\u505C\u6EDE\u7F20\u7ED5\uFF1A\u5148\u9501\u6B7B\u518D\u7F20\u7ED5\uFF0C\u628A\u843D\u5355\u7684\u5927\u8239\u9489\u5728\u539F\u5730\u7B49\u4E3B\u529B\u6536\u5272\u3002",
+    unlock: "beacon",
+    cost: 150,
+    buildTime: 26,
+    shield: 850,
+    armor: 1250,
+    structure: 1e3,
+    capacitor: 420,
+    recharge: 16,
+    speed: 175,
+    agility: 0.46,
+    turret: "small",
+    turrets: 2,
+    damage: 26,
+    cycle: 4,
+    range: 4e3,
+    modules: ["web", "ecm", "paint"],
+    pdc: 0.1,
+    hangar: 0,
+    tp: ["++ ECM \u6210\u529F\u7387", "++ \u7F20\u7ED5\u5F3A\u5EA6", "++ \u7535\u5BB9\u56DE\u5145"]
+  },
+  KV091: {
+    id: "KV091",
+    name: "KV-091 \u70AE\u51FB\u9A71\u9010\u8230",
+    hull: "destroyer",
+    role: "\u7EBF\u5217\u70AE\u51FB",
+    tag: "\u53CD\u9A71\u9010 / \u53CD\u5DE1\u6D0B",
+    desc: "\u516D\u95E8\u4E2D\u53E3\u5F84\u706B\u70AE\uFF0C\u7A33\u5B9A\u9AD8 DPS\uFF0C\u8230\u961F\u7EBF\u5217\u7684\u4E3B\u529B\u8F93\u51FA\uFF1B\u6015\u88AB\u62A4\u536B\u8230\u8D34\u8EAB\u7ED5\u89D2\u901F\u5EA6\u3002",
+    unlock: "start",
+    cost: 260,
+    buildTime: 38,
+    shield: 1500,
+    armor: 2700,
+    structure: 2e3,
+    capacitor: 520,
+    recharge: 17,
+    speed: 140,
+    agility: 0.26,
+    turret: "medium",
+    turrets: 6,
+    damage: 95,
+    cycle: 4.6,
+    range: 5600,
+    modules: ["paint"],
+    pdc: 0.2,
+    hangar: 0,
+    tp: ["++ \u706B\u70AE\u4F24\u5BB3", "++ \u88C5\u7532\u6297\u6027", "++ \u5C04\u7A0B"]
+  },
+  KV095: {
+    id: "KV095",
+    name: "KV-095 \u5BFC\u5F39\u9A71\u9010\u8230",
+    hull: "destroyer",
+    role: "\u53CD\u8230\u5BFC\u5F39",
+    tag: "\u514B\u5236\u5927\u8239 / \u9C7C\u96F7",
+    desc: "\u9C7C\u96F7\u53D1\u5C04\u5DE2 + \u5C11\u91CF\u81EA\u536B\u70AE\uFF0C\u5BF9\u5DE1\u6D0B\u4EE5\u4E0A\u8230\u8239\u4F24\u5BB3\u7206\u70B8\uFF0C\u4F46\u5F39\u9053\u4F1A\u88AB\u70B9\u9632\u5FA1\u62E6\u622A\u3002",
+    unlock: "kill",
+    cost: 300,
+    buildTime: 42,
+    shield: 1450,
+    armor: 2400,
+    structure: 1900,
+    capacitor: 560,
+    recharge: 18,
+    speed: 132,
+    agility: 0.24,
+    turret: "medium",
+    turrets: 4,
+    damage: 70,
+    cycle: 5,
+    range: 5200,
+    modules: ["paint"],
+    pdc: 0.1,
+    hangar: 0,
+    tp: ["++ \u9C7C\u96F7\u4F24\u5BB3", "++ \u53D1\u5C04\u901F\u5EA6", "++ \u7535\u5BB9\u5BB9\u91CF"]
+  },
+  NX770: {
+    id: "NX770",
+    name: "NX-770 \u91CD\u578B\u5DE1\u6D0B\u8230",
+    hull: "cruiser",
+    role: "\u8230\u961F\u4E2D\u575A",
+    tag: "\u91CD\u7532 / \u9AD8\u706B\u529B",
+    desc: "\u5BBD\u88C5\u7532\u5E26 + \u5341\u95E8\u91CD\u578B\u70AE\u4F4D\uFF0C\u80FD\u625B\u80FD\u6253\uFF1B\u8F6C\u5411\u6162\uFF0C\u88AB\u5C0F\u8239\u8D34\u4F4F\u4F1A\u5F88\u96BE\u53D7\u3002",
+    unlock: "kill",
+    cost: 620,
+    buildTime: 64,
+    shield: 3400,
+    armor: 5400,
+    structure: 4e3,
+    capacitor: 980,
+    recharge: 26,
+    speed: 118,
+    agility: 0.16,
+    turret: "large",
+    turrets: 10,
+    damage: 130,
+    cycle: 7.4,
+    range: 6800,
+    modules: ["ecm", "paint"],
+    pdc: 0.25,
+    hangar: 0,
+    tp: ["++ \u4E3B\u70AE\u4F24\u5BB3", "++ \u88C5\u7532\u539A\u5EA6", "++ \u7535\u5BB9\u56DE\u5145"]
+  },
+  NX780: {
+    id: "NX780",
+    name: "NX-780 \u540E\u52E4\u5DE1\u6D0B\u8230",
+    hull: "cruiser",
+    role: "\u8FDC\u7A0B\u540E\u52E4",
+    tag: "\u4F20\u7535 / \u4F20\u7532 / \u4F20\u76FE",
+    desc: "\u62C6\u6389\u4E3B\u70AE\u6362\u7EF4\u4FEE\u9635\u5217\uFF0C\u80FD\u540C\u65F6\u5582\u7535\u3001\u4FEE\u7532\u3001\u8865\u76FE\uFF1B\u88AB\u5207\u6389\u5C31\u7B49\u4E8E\u6574\u6761\u6218\u7EBF\u5931\u8840\u3002",
+    unlock: "beacon",
+    cost: 560,
+    buildTime: 60,
+    shield: 3800,
+    armor: 5800,
+    structure: 4200,
+    capacitor: 1300,
+    recharge: 34,
+    speed: 112,
+    agility: 0.15,
+    turret: "medium",
+    turrets: 2,
+    damage: 90,
+    cycle: 5.2,
+    range: 5200,
+    modules: ["logi", "logi", "paint"],
+    pdc: 0.2,
+    hangar: 0,
+    tp: ["++ \u7EF4\u4FEE\u91CF", "++ \u7EF4\u4FEE\u8DDD\u79BB", "++ \u7535\u5BB9\u6C60"]
+  },
+  DR500: {
+    id: "DR500",
+    name: "DR-500 \u6218\u5217\u5DE1\u6D0B\u8230",
+    hull: "battlecruiser",
+    role: "\u65D7\u8230\u72D9\u51FB",
+    tag: "\u8F68\u9053\u70AE / \u9AD8\u8017\u7535",
+    desc: "\u56DB\u95E8\u8F68\u9053\u70AE\uFF0C\u4E00\u53D1\u80FD\u6380\u6389\u5DE1\u6D0B\u8230\u534A\u5C42\u88C5\u7532\uFF1B\u6BCF\u8F6E\u9F50\u5C04\u62BD\u5E72\u7535\u5BB9\uFF0C\u65AD\u7535\u5C31\u662F\u9776\u5B50\u3002",
+    unlock: "carrier",
+    cost: 1400,
+    buildTime: 132,
+    shield: 7200,
+    armor: 11800,
+    structure: 9200,
+    capacitor: 2200,
+    recharge: 38,
+    speed: 96,
+    agility: 0.09,
+    turret: "capital",
+    turrets: 14,
+    damage: 240,
+    cycle: 9.5,
+    range: 9200,
+    modules: ["ecm"],
+    pdc: 0.3,
+    hangar: 0,
+    tp: ["++ \u8F68\u9053\u70AE\u4F24\u5BB3", "++ \u7ED3\u6784\u5F3A\u5EA6", "++ \u7535\u5BB9\u56DE\u5145"]
+  },
+  SC880: {
+    id: "SC880",
+    name: "SC-880 \u8230\u961F\u822A\u6BCD",
+    hull: "carrier",
+    role: "\u8230\u961F\u822A\u6BCD",
+    tag: "\u7EAF\u673A\u5E93 / \u5236\u7A7A",
+    desc: "\u62C6\u6389\u81EA\u536B\u70AE\u6362\u673A\u5E93\u5BB9\u91CF\uFF1A\u62E6\u622A\u673A + \u8F70\u70B8\u673A\u4E2D\u961F\uFF0C\u81EA\u8EAB\u51E0\u4E4E\u65E0\u706B\u529B\uFF0C\u5FC5\u987B\u8EB2\u5728\u6218\u7EBF\u540E\u65B9\u3002",
+    unlock: "kill",
+    cost: 1200,
+    buildTime: 118,
+    shield: 5400,
+    armor: 6400,
+    structure: 7800,
+    capacitor: 1800,
+    recharge: 33,
+    speed: 104,
+    agility: 0.11,
+    turret: "small",
+    turrets: 2,
+    damage: 30,
+    cycle: 3.6,
+    range: 3200,
+    modules: ["paint"],
+    pdc: 0.35,
+    hangar: 6,
+    tp: ["++ \u673A\u5E93\u5BB9\u91CF", "++ \u8230\u8F7D\u673A\u4F24\u5BB3", "++ \u7ED3\u6784\u5F3A\u5EA6"]
+  },
+  SC890: {
+    id: "SC890",
+    name: "SC-890 \u7A81\u51FB\u822A\u6BCD",
+    hull: "carrier",
+    role: "\u7A81\u51FB\u822A\u6BCD",
+    tag: "\u673A\u5E93 + \u5BFC\u5F39",
+    desc: "\u534A\u673A\u5E93\u534A\u5BFC\u5F39\u8231\uFF1A\u653E\u4E00\u961F\u622A\u51FB\u673A\uFF0C\u540C\u65F6\u7528\u5BFC\u5F39\u8865\u5200\uFF0C\u80FD\u9876\u5230\u6218\u7EBF\u8FB9\u7F18\u81EA\u5DF1\u6253\u8F93\u51FA\u3002",
+    unlock: "beacon",
+    cost: 1350,
+    buildTime: 126,
+    shield: 5600,
+    armor: 7e3,
+    structure: 8200,
+    capacitor: 1900,
+    recharge: 34,
+    speed: 106,
+    agility: 0.11,
+    turret: "medium",
+    turrets: 4,
+    damage: 90,
+    cycle: 5.2,
+    range: 5400,
+    modules: ["paint", "ecm"],
+    pdc: 0.3,
+    hangar: 3,
+    tp: ["++ \u5BFC\u5F39\u4F24\u5BB3", "++ \u673A\u5E93\u5BB9\u91CF", "++ \u88C5\u7532\u6297\u6027"]
+  }
 };
 var STANCE = {
   standard: { speed: 1, damage: 1, range: 1, label: "\u6807\u51C6" },
@@ -306,7 +564,7 @@ var DroneFleet = class {
     if (d.kind === "logi") {
       for (const s of ships) {
         if (!s.alive || s.team !== d.team) continue;
-        const score = Math.min(s.shield / s.profile.shield, (s.armor + s.structure) / (s.profile.armor + s.profile.structure));
+        const score = Math.min(s.shield / s.shieldMax, (s.armor + s.structure) / (s.armorMax + s.structureMax));
         if (score < bestScore) {
           bestScore = score;
           best = s.id;
@@ -382,8 +640,8 @@ var DroneFleet = class {
       d.timer = d.kind === "logi" ? DRONES.logi.cycle : d.kind === "bomber" ? DRONES.bomber.cycle : DRONES.interceptor.cycle;
       if (d.kind === "logi") {
         const heal = DRONES.logi.heal;
-        t.shield = Math.min(t.profile.shield, t.shield + heal);
-        t.armor = Math.min(t.profile.armor, t.armor + heal * 0.6);
+        t.shield = Math.min(t.shieldMax, t.shield + heal);
+        t.armor = Math.min(t.armorMax, t.armor + heal * 0.6);
         this.emit(d, t, true);
         continue;
       }
@@ -431,9 +689,9 @@ function encode(world) {
       Math.round(s.z),
       Math.round(s.heading * 1e3),
       s.alive ? 1 : 0,
-      Math.round(s.shield / s.profile.shield * 100),
-      Math.round(s.armor / s.profile.armor * 100),
-      Math.round(s.structure / s.profile.structure * 100),
+      Math.round(s.shield / s.shieldMax * 100),
+      Math.round(s.armor / s.armorMax * 100),
+      Math.round(s.structure / s.structureMax * 100),
       Math.round(s.capPercent * 100),
       s.targetId,
       e
@@ -621,8 +879,8 @@ function pickLogiTarget(ships, self) {
     if (!o.alive || o === self) continue;
     if (dist2(o, self) > LOGISTICS.range ** 2) continue;
     const worstSelf = Math.min(
-      o.shield / o.profile.shield,
-      (o.armor + o.structure) / (o.profile.armor + o.profile.structure)
+      o.shield / o.shieldMax,
+      (o.armor + o.structure) / (o.armorMax + o.structureMax)
     );
     if (worstSelf < worst) {
       worst = worstSelf;
@@ -679,8 +937,8 @@ function tickModules(ships, s, dt, rng) {
       const cost = LOGISTICS.capCostPerSec * LOGISTICS.cycle;
       if (s.logiTimer <= 0 && spend(s.cap, cost)) {
         const c = LOGISTICS.cycle;
-        t.shield = Math.min(t.profile.shield, t.shield + LOGISTICS.shieldRepair * c);
-        t.armor = Math.min(t.profile.armor, t.armor + LOGISTICS.armorRepair * c);
+        t.shield = Math.min(t.shieldMax, t.shield + LOGISTICS.shieldRepair * c);
+        t.armor = Math.min(t.armorMax, t.armor + LOGISTICS.armorRepair * c);
         t.cap.cap = Math.min(t.cap.capMax, t.cap.cap + LOGISTICS.capTransfer * c);
         s.logiTimer = LOGISTICS.cycle;
       }
@@ -717,7 +975,16 @@ var Ship = class {
   id;
   hull;
   profile;
+  modelId;
   turret;
+  /** 型号上限（不走船体默认值，型号树才是唯一数值源） */
+  shieldMax;
+  armorMax;
+  structureMax;
+  /** 型号射程 / 单发 / 射击间隔 */
+  gunRange;
+  gunDamage;
+  gunCycle;
   turretTimers;
   x = 0;
   z = 0;
@@ -765,22 +1032,30 @@ var Ship = class {
   alive = true;
   /** 本舰累计输出（战报用） */
   damageDealt = 0;
-  constructor(id, hull, x, z, heading = 0, variant = "combat", team = 0) {
+  constructor(id, hull, x, z, heading = 0, variant = "combat", team = 0, model) {
     this.id = id;
     this.hull = hull;
     this.profile = HULLS[hull];
-    this.turret = TURRET[HULL_WEAPON[hull]];
-    this.turretTimers = new Float64Array(this.profile.turrets);
+    this.modelId = model ?? (hull === "frigate" ? "AH350" : hull === "destroyer" ? "KV091" : hull === "cruiser" ? "NX770" : hull === "battlecruiser" ? "DR500" : "SC880");
+    const m = MODELS[this.modelId];
+    this.turret = TURRET[m.turret];
+    this.turretTimers = new Float64Array(m.turrets);
     for (let i = 0; i < this.turretTimers.length; i++) this.turretTimers[i] = i * 0.35;
-    this.shield = this.profile.shield;
-    this.armor = this.profile.armor;
-    this.structure = this.profile.structure;
-    this.cap = createCapacitor(this.profile.capacitor, this.profile.capRecharge);
+    this.shieldMax = m.shield;
+    this.armorMax = m.armor;
+    this.structureMax = m.structure;
+    this.gunRange = m.range;
+    this.gunDamage = m.damage;
+    this.gunCycle = m.cycle;
+    this.shield = m.shield;
+    this.armor = m.armor;
+    this.structure = m.structure;
+    this.cap = createCapacitor(m.capacitor, m.recharge);
     this.x = x;
     this.z = z;
     this.heading = heading;
     this.variant = variant;
-    this.modules = variant === "logi" ? ["logi"] : variant === "miner" ? [] : HULL_MODULES[hull];
+    this.modules = variant === "logi" ? ["logi", "logi"] : variant === "miner" ? [] : m.modules;
     this.team = team;
   }
   /** 当前信号半径（含目标标记放大） */
@@ -789,7 +1064,8 @@ var Ship = class {
   }
   /** 当前最高速度（含停滞缠绕削减与姿态修正） */
   get maxSpeed() {
-    return this.profile.speed * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
+    const base = MODELS[this.modelId].speed;
+    return base * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
   }
   /** 姿态给出的火力 / 射程乘数 */
   get stanceDamage() {
@@ -805,7 +1081,7 @@ var Ship = class {
   step(dt, now) {
     if (this.warpT > 0) {
       const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);
-      const spd2 = this.profile.speed * boost;
+      const spd2 = MODELS[this.modelId].speed * boost;
       this.vx = Math.cos(this.heading) * spd2;
       this.vz = Math.sin(this.heading) * spd2;
       this.x += this.vx * dt;
@@ -827,9 +1103,21 @@ var Ship = class {
     this.z += this.vz * dt;
     recharge(this.cap, dt);
     tickEwar(this.ewar, dt);
-    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.profile.shield) {
-      this.shield = Math.min(this.profile.shield, this.shield + this.profile.shield * SHIELD_RECHARGE_PER_SEC * dt);
+    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.shieldMax) {
+      this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * SHIELD_RECHARGE_PER_SEC * dt);
     }
+  }
+  /** 蓝图强化（传电/装甲/火力改装）在出厂时一次性结算，运行期不再乘算 */
+  retrofit(hp, damage, cap) {
+    this.shieldMax = Math.round(this.shieldMax * hp);
+    this.armorMax = Math.round(this.armorMax * hp);
+    this.structureMax = Math.round(this.structureMax * hp);
+    this.shield = this.shieldMax;
+    this.armor = this.armorMax;
+    this.structure = this.structureMax;
+    this.cap.capMax = Math.round(this.cap.capMax * cap);
+    this.cap.cap = this.cap.capMax;
+    this.gunDamage = Math.round(this.gunDamage * damage);
   }
   /** 扣电开火，返回是否真的打出去了（电不够就是哑火） */
   tryFire() {
@@ -842,18 +1130,18 @@ var Ship = class {
 
 // shared/src/sim/scenario.ts
 var LAYOUT = [
-  ["battlecruiser", 0, 0],
-  ["cruiser", 0, -235],
-  ["cruiser", 0, 235],
-  ["carrier", -165, -60],
-  ["destroyer", -170, -330],
-  ["destroyer", -170, 300],
-  ["destroyer", -285, 120],
-  ["frigate", -300, -390],
-  ["frigate", -300, -180],
-  ["frigate", -300, 180],
-  ["frigate", -300, 390],
-  ["cruiser", -285, -60]
+  ["battlecruiser", 0, 0, "DR500"],
+  ["cruiser", 0, -235, "NX770"],
+  ["cruiser", 0, 235, "NX780"],
+  ["carrier", -165, -60, "SC880"],
+  ["destroyer", -170, -330, "KV091"],
+  ["destroyer", -170, 300, "KV095"],
+  ["destroyer", -285, 120, "KV091"],
+  ["frigate", -300, -390, "AH350"],
+  ["frigate", -300, -180, "AH360"],
+  ["frigate", -300, 180, "AH370"],
+  ["frigate", -300, 390, "AH350"],
+  ["cruiser", -285, -60, "NX770"]
 ];
 var LOGI_OFFSET = 430;
 var LOGI_Z = -760;
@@ -862,10 +1150,10 @@ function spawnSide(world, baseX, team, rng) {
   const dir = team === 0 ? 1 : -1;
   const heading = team === 0 ? 0 : Math.PI;
   const out = [];
-  for (const [hull, dx, dz] of LAYOUT) {
+  for (const [hull, dx, dz, model] of LAYOUT) {
     const x = baseX + dx * dir;
     const z = dz + (rng() * 40 - 20);
-    const s = world.add(new Ship(world.ships.length, hull, x, z, heading, "combat", team));
+    const s = world.add(new Ship(world.ships.length, hull, x, z, heading, "combat", team, model));
     out.push(s);
   }
   out.push(world.add(new Ship(world.ships.length, "frigate", baseX - LOGI_OFFSET * dir, LOGI_Z, heading, "logi", team)));
@@ -1115,7 +1403,7 @@ var World = class {
       const dx = t.x - s.x;
       const dz = t.z - s.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > s.profile.range * s.stanceRange) continue;
+      if (dist > s.gunRange * s.stanceRange) continue;
       const rvx = t.vx - s.vx;
       const rvz = t.vz - s.vz;
       const transversal = transversalOf(dx, dz, dist, rvx, rvz);
@@ -1131,13 +1419,13 @@ var World = class {
           continue;
         }
         this.stats.shots++;
-        timers[i] = s.turret.cycle;
+        timers[i] = s.gunCycle;
         const chance = hitChance(s.turret, dist, transversal, t.signature, locked);
         const roll = this.rng();
         this.emitShot(s.id, t.id, roll <= chance, chance);
         if (roll > chance) continue;
         const q = damageQuality(this.rng(), chance);
-        const amount = s.turret.damage * q * s.stanceDamage;
+        const amount = s.gunDamage * q * s.stanceDamage;
         applyDamage(t, amount, s.turret.damageType, this.now, this.bd);
         this.stats.hits++;
         this.stats.damage += this.bd.shield + this.bd.armor + this.bd.structure;

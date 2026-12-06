@@ -102,7 +102,7 @@ export class World {
       const dx = t.x - s.x;
       const dz = t.z - s.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > s.profile.range * s.stanceRange) continue;
+      if (dist > s.gunRange * s.stanceRange) continue;
 
       const rvx = t.vx - s.vx;
       const rvz = t.vz - s.vz;
@@ -123,7 +123,7 @@ export class World {
         }
 
         this.stats.shots++;
-        timers[i] = s.turret.cycle;
+        timers[i] = s.gunCycle;
 
         const chance = hitChance(s.turret, dist, transversal, t.signature, locked);
         const roll = this.rng();
@@ -131,7 +131,7 @@ export class World {
         if (roll > chance) continue;
 
         const q = damageQuality(this.rng(), chance);
-        const amount = s.turret.damage * q * s.stanceDamage;
+        const amount = s.gunDamage * q * s.stanceDamage;
         applyDamage(t, amount, s.turret.damageType, this.now, this.bd);
 
         this.stats.hits++;

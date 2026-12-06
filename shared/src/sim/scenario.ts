@@ -1,22 +1,22 @@
-import type { HullClass } from '../balance';
+import type { HullClass, ModelId } from '../balance';
 import { mulberry32, type Rng } from '../rng';
 import { Ship } from './ship';
 import type { World } from './world';
 
 /** 一方的编队摆位：旗舰居中，重舰在中列，护卫舰在外翼（相对 base 的偏移） */
-const LAYOUT: Array<[HullClass, number, number]> = [
-  ['battlecruiser', 0, 0],
-  ['cruiser', 0, -235],
-  ['cruiser', 0, 235],
-  ['carrier', -165, -60],
-  ['destroyer', -170, -330],
-  ['destroyer', -170, 300],
-  ['destroyer', -285, 120],
-  ['frigate', -300, -390],
-  ['frigate', -300, -180],
-  ['frigate', -300, 180],
-  ['frigate', -300, 390],
-  ['cruiser', -285, -60],
+const LAYOUT: Array<[HullClass, number, number, ModelId]> = [
+  ['battlecruiser', 0, 0, 'DR500'],
+  ['cruiser', 0, -235, 'NX770'],
+  ['cruiser', 0, 235, 'NX780'],
+  ['carrier', -165, -60, 'SC880'],
+  ['destroyer', -170, -330, 'KV091'],
+  ['destroyer', -170, 300, 'KV095'],
+  ['destroyer', -285, 120, 'KV091'],
+  ['frigate', -300, -390, 'AH350'],
+  ['frigate', -300, -180, 'AH360'],
+  ['frigate', -300, 180, 'AH370'],
+  ['frigate', -300, 390, 'AH350'],
+  ['cruiser', -285, -60, 'NX770'],
 ];
 
 /** 每边一艘后勤型护卫舰（同一船体，只带传电/传甲/传盾） */
@@ -29,10 +29,10 @@ export function spawnSide(world: World, baseX: number, team: 0 | 1, rng: Rng): S
   const dir = team === 0 ? 1 : -1;
   const heading = team === 0 ? 0 : Math.PI;
   const out: Ship[] = [];
-  for (const [hull, dx, dz] of LAYOUT) {
+  for (const [hull, dx, dz, model] of LAYOUT) {
     const x = baseX + dx * dir;
     const z = dz + (rng() * 40 - 20);
-    const s = world.add(new Ship(world.ships.length, hull, x, z, heading, 'combat', team));
+    const s = world.add(new Ship(world.ships.length, hull, x, z, heading, 'combat', team, model));
     out.push(s);
   }
   out.push(world.add(new Ship(world.ships.length, 'frigate', baseX - LOGI_OFFSET * dir, LOGI_Z, heading, 'logi', team)));

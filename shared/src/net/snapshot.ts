@@ -33,9 +33,9 @@ export function encode(world: World): Snap {
       s.id,
       Math.round(s.x), Math.round(s.z), Math.round(s.heading * 1000),
       s.alive ? 1 : 0,
-      Math.round((s.shield / s.profile.shield) * 100),
-      Math.round((s.armor / s.profile.armor) * 100),
-      Math.round((s.structure / s.profile.structure) * 100),
+      Math.round((s.shield / s.shieldMax) * 100),
+      Math.round((s.armor / s.armorMax) * 100),
+      Math.round((s.structure / s.structureMax) * 100),
       Math.round(s.capPercent * 100),
       s.targetId,
       e,
@@ -68,9 +68,9 @@ export function apply(world: World, snap: Snap): void {
     s.z = rec[2] as number;
     s.heading = (rec[3] as number) / 1000;
     s.alive = rec[4] === 1;
-    s.shield = ((rec[5] as number) / 100) * s.profile.shield;
-    s.armor = ((rec[6] as number) / 100) * s.profile.armor;
-    s.structure = ((rec[7] as number) / 100) * s.profile.structure;
+    s.shield = ((rec[5] as number) / 100) * s.shieldMax;
+    s.armor = ((rec[6] as number) / 100) * s.armorMax;
+    s.structure = ((rec[7] as number) / 100) * s.structureMax;
     s.cap.cap = ((rec[8] as number) / 100) * s.cap.capMax;
     s.targetId = rec[9] as number;
     s.warpT = rec[11] === 1 ? 1 : 0;

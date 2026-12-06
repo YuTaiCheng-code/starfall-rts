@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { World } from '../../../shared/src/sim/world';
 import { createFieldOrders } from './fieldorder';
 import { gate, signOut } from '../auth';
-import type { Formation, Stance, HullClass } from '../../../shared/src/balance';
+import { loadProgress } from '../progression';
+import { createPanels } from './panels';
+import type { Formation, Stance, HullClass, ModelId } from '../../../shared/src/balance';
 import { createDebug } from './debug';
 import { createMaterials } from '../showcase/materials';
 import { createBattleScene } from './scene';
@@ -46,7 +48,6 @@ const droneLayer = new DroneLayer(scene);
 let belt: BeltLayer | null = null;
 const starmap = new StarMap();
 const hud = new Hud();
-
 const world = new World(20261205);
 const ndc = new THREE.Vector2();
 const streak = new THREE.Vector3();
@@ -63,7 +64,7 @@ let keys: Set<string> = new Set();
 let fallbackShown = false;
 let lockedLod: 0 | 1 | 2 | null = null;
 let protos: Record<HullClass, HullProto> | null = null;
-
+let panels: ReturnType<typeof createPanels> | null = null;
 const NET = new URLSearchParams(location.search).has('net');
 let net: NetClient | null = NET ? new NetClient(`ws://${location.hostname}:8787`) : null;
 const SCN_SEED = 20261205;
@@ -73,7 +74,6 @@ const fieldOrders = createFieldOrders({
 });
 
 function sendCmd(c: Cmd): void { net?.send(c); }
-
 /** 收到权威快照：先记住上一定位（供插值），再把服务器状态整体覆盖本地 */
 function applyRemote(snap: import('../../../shared/src/net/snapshot').Snap): void {
   for (const v of views.values()) {
@@ -90,7 +90,6 @@ function applyRemote(snap: import('../../../shared/src/net/snapshot').Snap): voi
   world.eventCount = Math.min(snap.ev.length, world.events.length);
   bus.shots(world, fx, camera.position);
 }
-
 /** 右上角链路行：RTT 是客户端实测，tick 是服务器权威时钟 */
 function updateNetLine(): void {
   if (!net) return;
@@ -100,7 +99,6 @@ function updateNetLine(): void {
     hud.updateNet(`LINK ${net.status.toUpperCase()} …`, net.status === 'connecting');
   }
 }
-
 function isPlayer(id: number): boolean {
   return faction.get(id) === 'player';
 }
@@ -113,7 +111,6 @@ function selectedShips(): Ship[] {
   }
   return out;
 }
-
 function selectIds(ids: number[]): void {
   selected = ids.filter((id) => {
     const s = world.ships[id];
@@ -134,7 +131,6 @@ function toast(text: string): void {
   el.style.opacity = '1';
   window.setTimeout(() => { el.style.opacity = '0'; }, 900);
 }
-
 const cmd = createCommands({
   world, selectedShips, isPlayer, hud, fx,
   hoverId: () => hud.hoverId,
@@ -144,7 +140,6 @@ const cmd = createCommands({
   send: sendCmd,
   toast,
 });
-
 /** AI 点名：1Hz 补充无目标的舰，玩家与敌方使用同一套规则 */
 function autoTarget(): void {
   for (const s of world.ships) {
@@ -162,7 +157,6 @@ function autoTarget(): void {
     s.targetId = best;
   }
 }
-
 /* ---------------- 模拟步进 ---------------- */
 
 let autoTimer = 0;
@@ -178,13 +172,11 @@ function stepSim(): void {
   world.tick(STEP);
 
   bus.shots(world, fx, camera.position);
-
   autoTimer += STEP;
   if (autoTimer >= 1) { autoTimer = 0; autoTarget(); }
 }
 
 /* ---------------- 渲染 ---------------- */
-
 let hudTimer = 0;
 let warpFxTimer = 0;
 let last = performance.now();
@@ -194,7 +186,6 @@ let frames = 0;
 let fpsT = 0;
 let paused = false;
 let fps = 0;
-
 function syncViews(alpha: number): void {
   for (const v of views.values()) {
     const s = world.ships[v.id];
@@ -272,6 +263,7 @@ function frame(): void {
   if (perf.plain) bscene.stage.renderer.render(bscene.stage.scene, camera);
   else bscene.stage.composer.render();
   hud.syncBars(views, world, camera, selected, W, H);
+  if (panels) panels.update(realDt);
 
   hudTimer += dt;
   frames++; fpsT += realDt;
@@ -313,11 +305,13 @@ async function boot(): Promise<void> {
   await gate();
   document.getElementById('signOut')?.addEventListener('click', signOut);
 
+  loadProgress();
   spawnScenario(world, SCN_SEED);
   belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate);
   starmap.setWorld(world, 0);
   starmap.onSelect = (ids) => selectIds(ids);
   starmap.onWarp = fieldOrders.warp;
+  panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud });
   for (const s of world.ships) faction.set(s.id, s.team === 0 ? 'player' : 'enemy');
 
   for (const s of world.ships) {
@@ -371,7 +365,7 @@ async function boot(): Promise<void> {
   bscene.rig.dist = 1550;
   perf = new Perf(bscene.stage, W, H, views, (v) => { lockedLod = v; });
 
-  // 探测真实图形后端：软渲染（SwiftShader/llvmpipe）直接进低配档，别拿 CPU 硬啃 3A 光效
+  // 软渲染（SwiftShader/llvmpipe）直接进低配档，别拿 CPU 硬啃 3A 光效
   if (perf.detect()) setProxyMode(true);
 
   const api = createDebug({
@@ -380,6 +374,10 @@ async function boot(): Promise<void> {
     width: W, height: H, perf, starmap, net, isPlayer, autoTarget, stepSim,
     warp: fieldOrders.warp, setPaused: (on) => { paused = on; }, fps: () => fps,
     setNet: (v) => { net = v; },
+    openDock: (id?: ModelId) => panels?.openDock(id),
+    openBP: (id?: ModelId) => panels?.openBP(id),
+    grantTP: (n: number) => panels?.grant(n),
+    unlockAll: () => panels?.unlockAll(),
   });
   (window as unknown as { __battle: typeof api }).__battle = api;
 

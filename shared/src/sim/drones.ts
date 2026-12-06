@@ -90,7 +90,7 @@ export class DroneFleet {
     if (d.kind === 'logi') {
       for (const s of ships) {
         if (!s.alive || s.team !== d.team) continue;
-        const score = Math.min(s.shield / s.profile.shield, (s.armor + s.structure) / (s.profile.armor + s.profile.structure));
+        const score = Math.min(s.shield / s.shieldMax, (s.armor + s.structure) / (s.armorMax + s.structureMax));
         if (score < bestScore) { bestScore = score; best = s.id; }
       }
       return best;
@@ -164,8 +164,8 @@ export class DroneFleet {
 
       if (d.kind === 'logi') {
         const heal = DRONES.logi.heal;
-        t.shield = Math.min(t.profile.shield, t.shield + heal);
-        t.armor = Math.min(t.profile.armor, t.armor + heal * 0.6);
+        t.shield = Math.min(t.shieldMax, t.shield + heal);
+        t.armor = Math.min(t.armorMax, t.armor + heal * 0.6);
         this.emit(d, t, true);
         continue;
       }

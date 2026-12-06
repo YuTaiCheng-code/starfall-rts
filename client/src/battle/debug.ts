@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Ship } from '../../../shared/src/sim/ship';
 import { issueAttack } from '../../../shared/src/sim/orders';
-import type { HullClass } from '../../../shared/src/balance';
+import type { HullClass, ModelId } from '../../../shared/src/balance';
 import type { World } from '../../../shared/src/sim/world';
 import type { Stage } from '../showcase/stage';
 import { createView, type ShipView, type HullProto } from './fleet';
@@ -37,6 +37,10 @@ export interface DebugDeps {
   warp: (x: number, z: number) => void;
   setPaused: (on: boolean) => void;
   setNet: (v: null) => void;
+  openDock: (id?: ModelId) => void;
+  openBP: (id?: ModelId) => void;
+  grantTP: (n: number) => void;
+  unlockAll: () => void;
   fps: () => number;
 }
 
@@ -139,6 +143,10 @@ export function createDebug(d: DebugDeps): Record<string, any> {
       const s = d.world.ships[id];
       if (s) d.hud.showTarget(s);
     },
+    openDock: (id?: ModelId) => d.openDock(id),
+    openBP: (id?: ModelId) => d.openBP(id),
+    grantTP: (n: number) => d.grantTP(n),
+    unlockAll: () => d.unlockAll(),
     selectAll: () => {
       const ids: number[] = [];
       for (const s of d.world.ships) if (s.alive && d.isPlayer(s.id)) ids.push(s.id);

@@ -30,8 +30,8 @@ export function pickLogiTarget(ships: Ship[], self: Ship): number {
     if (!o.alive || o === self) continue;
     if (dist2(o, self) > LOGISTICS.range ** 2) continue;
     const worstSelf = Math.min(
-      o.shield / o.profile.shield,
-      (o.armor + o.structure) / (o.profile.armor + o.profile.structure),
+      o.shield / o.shieldMax,
+      (o.armor + o.structure) / (o.armorMax + o.structureMax),
     );
     if (worstSelf < worst) { worst = worstSelf; best = o.id; }
   }
@@ -96,8 +96,8 @@ export function tickModules(ships: Ship[], s: Ship, dt: number, rng: Rng): void 
       const cost = LOGISTICS.capCostPerSec * LOGISTICS.cycle;
       if (s.logiTimer <= 0 && spend(s.cap, cost)) {
         const c = LOGISTICS.cycle;
-        t.shield = Math.min(t.profile.shield, t.shield + LOGISTICS.shieldRepair * c);
-        t.armor = Math.min(t.profile.armor, t.armor + LOGISTICS.armorRepair * c);
+        t.shield = Math.min(t.shieldMax, t.shield + LOGISTICS.shieldRepair * c);
+        t.armor = Math.min(t.armorMax, t.armor + LOGISTICS.armorRepair * c);
         t.cap.cap = Math.min(t.cap.capMax, t.cap.cap + LOGISTICS.capTransfer * c);
         s.logiTimer = LOGISTICS.cycle;
       }

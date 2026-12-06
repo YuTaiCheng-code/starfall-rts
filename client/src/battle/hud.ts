@@ -3,7 +3,10 @@ import type { Ship } from '../../../shared/src/sim/ship';
 import type { ModuleKind } from '../../../shared/src/balance';
 import type { World } from '../../../shared/src/sim/world';
 import type { ShipView } from './fleet';
-import { HULLS, type Formation, type Stance } from '../../../shared/src/balance';
+import { MODELS, HULLS, type Formation, type Stance, type ModelId } from '../../../shared/src/balance';
+import { isUnlocked } from '../progression';
+
+const isUnlockedStarter = (id: ModelId): boolean => isUnlocked(id);
 
 const NAMES: Record<string, string> = {
   frigate: 'FRIG', destroyer: 'DEST', cruiser: 'CRUI', battlecruiser: 'BCRU', carrier: 'CARR',
@@ -34,6 +37,7 @@ export class Hud {
   private readonly tgTV = document.getElementById('tgTV') as HTMLElement;
   private readonly tgCV = document.getElementById('tgCV') as HTMLElement;
   private readonly tgStat = document.getElementById('tgStat') as HTMLElement;
+  private readonly tgBase = document.getElementById('tgBase') as HTMLElement;
   private readonly proj = new THREE.Vector3();
   private readonly rows = new Map<number, { name: HTMLElement; s: HTMLElement; a: HTMLElement; t: HTMLElement; v: HTMLElement }>();
   private sig = '';
@@ -175,11 +179,13 @@ export class Hud {
     if (!s) { this.tgt.style.display = 'none'; this.hoverId = -1; return; }
     if (this.tgt.style.display !== 'block') this.tgt.style.display = 'block';
     this.hoverId = s.id;
-    this.tgName.textContent = `TGT · ${NAMES[s.hull]} ${String(s.id).padStart(2, '0')}`;
-    this.tgClass.textContent = `${HULLS[s.hull].label.toUpperCase()} · SIG ${s.signature.toFixed(0)}M · CAP ${(s.capPercent * 100).toFixed(0)}%`;
-    const pS = s.shield / s.profile.shield;
-    const pA = s.armor / s.profile.armor;
-    const pT = s.structure / s.profile.structure;
+    const md = MODELS[s.modelId];
+    this.tgName.textContent = `TGT · ${md.name} ${String(s.id).padStart(2, '0')}`;
+    this.tgClass.textContent = `${HULLS[s.hull].label.toUpperCase()} · ${md.role} · SIG ${s.signature.toFixed(0)}M`;
+    this.tgBase.textContent = `BASE SHD ${md.shield} ARM ${md.armor} STR ${md.structure} · SPD ${md.speed} · RNG ${(md.range / 1000).toFixed(1)}K · ${md.turrets}×${md.turret.toUpperCase()}`;
+    const pS = s.shield / s.shieldMax;
+    const pA = s.armor / s.armorMax;
+    const pT = s.structure / s.structureMax;
     this.tgS.style.width = `${pS * 100}%`;
     this.tgA.style.width = `${pA * 100}%`;
     this.tgT.style.width = `${pT * 100}%`;
@@ -195,6 +201,21 @@ export class Hud {
     if (s.modules.includes('web') && s.webTarget >= 0) tags.push('WEB ACTIVE');
     if (s.modules.includes('logi') && s.logiTarget >= 0) tags.push('LOGI LINK');
     this.tgStat.textContent = tags.join(' · ');
+  }
+
+  /** 造船厂选型：右下角显示该型号的基础属性（不依赖场上是否已有该舰） */
+  showModel(id: ModelId): void {
+    const m = MODELS[id];
+    this.tgt.style.display = 'block';
+    this.hoverId = -1;
+    this.tgName.textContent = `SPEC · ${m.name}`;
+    this.tgClass.textContent = `${m.role} // ${m.tag}`;
+    this.tgBase.textContent = `SHD ${m.shield} ARM ${m.armor} STR ${m.structure} · CAP ${m.capacitor} · SPD ${m.speed} · RNG ${(m.range / 1000).toFixed(1)}K · ${m.turrets}×${m.turret.toUpperCase()} · PDC ${(m.pdc * 100).toFixed(0)}%`;
+    this.tgS.style.width = '100%'; this.tgA.style.width = '100%'; this.tgT.style.width = '100%';
+    this.tgC.style.width = `${(m.capacitor / 2200) * 100}%`;
+    this.tgSV.textContent = String(m.shield); this.tgAV.textContent = String(m.armor);
+    this.tgTV.textContent = String(m.structure); this.tgCV.textContent = String(m.capacitor);
+    this.tgStat.textContent = isUnlockedStarter(id) ? 'BLUEPRINT READY' : 'BLUEPRINT ARCHIVE';
   }
 
   /**

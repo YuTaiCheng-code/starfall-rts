@@ -199,6 +199,153 @@ export const ECONOMY = {
   wreckTtl: 120,
 } as const;
 
+
+/** ───────── 型号树（数据驱动）：舰种 = 船体，型号 = 同一船体的不同舾装 ───────── */
+export type ModelId =
+  | 'AH350' | 'AH360' | 'AH370' | 'KV091' | 'KV095'
+  | 'NX770' | 'NX780' | 'DR500' | 'SC880' | 'SC890';
+
+export type UnlockKind = 'start' | 'kill' | 'beacon' | 'carrier';
+
+export interface ModelDef {
+  readonly id: ModelId;
+  readonly name: string;
+  readonly hull: HullClass;
+  readonly role: string;
+  readonly tag: string;
+  readonly desc: string;
+  readonly unlock: UnlockKind;
+  readonly cost: number;
+  readonly buildTime: number;
+  readonly shield: number;
+  readonly armor: number;
+  readonly structure: number;
+  readonly capacitor: number;
+  readonly recharge: number;
+  readonly speed: number;
+  readonly agility: number;
+  readonly turret: TurretSize;
+  readonly turrets: number;
+  /** 单发伤害 / 射击间隔 / 射程 */
+  readonly damage: number;
+  readonly cycle: number;
+  readonly range: number;
+  readonly modules: readonly ModuleKind[];
+  /** 点防御评分 0..1：对导弹/舰载机的拦截效率（UI + 战斗修正） */
+  readonly pdc: number;
+  /** 机库编制（0 = 无机库） */
+  readonly hangar: number;
+  /** 三个技术点节点：伤害 / 生存 / 电容 */
+  readonly tp: readonly [string, string, string];
+}
+
+export const MODELS: Record<ModelId, ModelDef> = {
+  AH350: {
+    id: 'AH350', name: 'AH-350 通用护卫舰', hull: 'frigate', role: '通用护卫', tag: '拉扯 / 侦察',
+    desc: '均衡的侦察与骚扰平台，高机动，负责开视野和把敌人拖进主力火力圈。',
+    unlock: 'start', cost: 120, buildTime: 22,
+    shield: 900, armor: 1400, structure: 1100, capacitor: 340, recharge: 12,
+    speed: 172, agility: 0.44, turret: 'small', turrets: 4, damage: 30, cycle: 3.6, range: 4200,
+    modules: ['web', 'logi'], pdc: 0.15, hangar: 0,
+    tp: ['++ 火炮伤害', '++ 护盾回充', '++ 电容容量'],
+  },
+  AH360: {
+    id: 'AH360', name: 'AH-360 防空护卫舰', hull: 'frigate', role: '舰队防空', tag: '克制导弹 / 舰载机',
+    desc: '六门高射速小炮 + 点防御阵列，导弹与舰载机进入 3.6km 就会被撕碎，但打不动重甲。',
+    unlock: 'kill', cost: 140, buildTime: 24,
+    shield: 980, armor: 1500, structure: 1150, capacitor: 320, recharge: 11,
+    speed: 160, agility: 0.4, turret: 'small', turrets: 6, damage: 22, cycle: 1.8, range: 3600,
+    modules: ['paint'], pdc: 0.55, hangar: 0,
+    tp: ['++ 点防御效率', '++ 装甲厚度', '++ 追踪速度'],
+  },
+  AH370: {
+    id: 'AH370', name: 'AH-370 电子战护卫舰', hull: 'frigate', role: '电子压制', tag: 'ECM / WEB 抓人',
+    desc: '火力贫弱，但带 ECM 与停滞缠绕：先锁死再缠绕，把落单的大船钉在原地等主力收割。',
+    unlock: 'beacon', cost: 150, buildTime: 26,
+    shield: 850, armor: 1250, structure: 1000, capacitor: 420, recharge: 16,
+    speed: 175, agility: 0.46, turret: 'small', turrets: 2, damage: 26, cycle: 4.0, range: 4000,
+    modules: ['web', 'ecm', 'paint'], pdc: 0.1, hangar: 0,
+    tp: ['++ ECM 成功率', '++ 缠绕强度', '++ 电容回充'],
+  },
+  KV091: {
+    id: 'KV091', name: 'KV-091 炮击驱逐舰', hull: 'destroyer', role: '线列炮击', tag: '反驱逐 / 反巡洋',
+    desc: '六门中口径火炮，稳定高 DPS，舰队线列的主力输出；怕被护卫舰贴身绕角速度。',
+    unlock: 'start', cost: 260, buildTime: 38,
+    shield: 1500, armor: 2700, structure: 2000, capacitor: 520, recharge: 17,
+    speed: 140, agility: 0.26, turret: 'medium', turrets: 6, damage: 95, cycle: 4.6, range: 5600,
+    modules: ['paint'], pdc: 0.2, hangar: 0,
+    tp: ['++ 火炮伤害', '++ 装甲抗性', '++ 射程'],
+  },
+  KV095: {
+    id: 'KV095', name: 'KV-095 导弹驱逐舰', hull: 'destroyer', role: '反舰导弹', tag: '克制大船 / 鱼雷',
+    desc: '鱼雷发射巢 + 少量自卫炮，对巡洋以上舰船伤害爆炸，但弹道会被点防御拦截。',
+    unlock: 'kill', cost: 300, buildTime: 42,
+    shield: 1450, armor: 2400, structure: 1900, capacitor: 560, recharge: 18,
+    speed: 132, agility: 0.24, turret: 'medium', turrets: 4, damage: 70, cycle: 5.0, range: 5200,
+    modules: ['paint'], pdc: 0.1, hangar: 0,
+    tp: ['++ 鱼雷伤害', '++ 发射速度', '++ 电容容量'],
+  },
+  NX770: {
+    id: 'NX770', name: 'NX-770 重型巡洋舰', hull: 'cruiser', role: '舰队中坚', tag: '重甲 / 高火力',
+    desc: '宽装甲带 + 十门重型炮位，能扛能打；转向慢，被小船贴住会很难受。',
+    unlock: 'kill', cost: 620, buildTime: 64,
+    shield: 3400, armor: 5400, structure: 4000, capacitor: 980, recharge: 26,
+    speed: 118, agility: 0.16, turret: 'large', turrets: 10, damage: 130, cycle: 7.4, range: 6800,
+    modules: ['ecm', 'paint'], pdc: 0.25, hangar: 0,
+    tp: ['++ 主炮伤害', '++ 装甲厚度', '++ 电容回充'],
+  },
+  NX780: {
+    id: 'NX780', name: 'NX-780 后勤巡洋舰', hull: 'cruiser', role: '远程后勤', tag: '传电 / 传甲 / 传盾',
+    desc: '拆掉主炮换维修阵列，能同时喂电、修甲、补盾；被切掉就等于整条战线失血。',
+    unlock: 'beacon', cost: 560, buildTime: 60,
+    shield: 3800, armor: 5800, structure: 4200, capacitor: 1300, recharge: 34,
+    speed: 112, agility: 0.15, turret: 'medium', turrets: 2, damage: 90, cycle: 5.2, range: 5200,
+    modules: ['logi', 'logi', 'paint'], pdc: 0.2, hangar: 0,
+    tp: ['++ 维修量', '++ 维修距离', '++ 电容池'],
+  },
+  DR500: {
+    id: 'DR500', name: 'DR-500 战列巡洋舰', hull: 'battlecruiser', role: '旗舰狙击', tag: '轨道炮 / 高耗电',
+    desc: '四门轨道炮，一发能掀掉巡洋舰半层装甲；每轮齐射抽干电容，断电就是靶子。',
+    unlock: 'carrier', cost: 1400, buildTime: 132,
+    shield: 7200, armor: 11800, structure: 9200, capacitor: 2200, recharge: 38,
+    speed: 96, agility: 0.09, turret: 'capital', turrets: 14, damage: 240, cycle: 9.5, range: 9200,
+    modules: ['ecm'], pdc: 0.3, hangar: 0,
+    tp: ['++ 轨道炮伤害', '++ 结构强度', '++ 电容回充'],
+  },
+  SC880: {
+    id: 'SC880', name: 'SC-880 舰队航母', hull: 'carrier', role: '舰队航母', tag: '纯机库 / 制空',
+    desc: '拆掉自卫炮换机库容量：拦截机 + 轰炸机中队，自身几乎无火力，必须躲在战线后方。',
+    unlock: 'kill', cost: 1200, buildTime: 118,
+    shield: 5400, armor: 6400, structure: 7800, capacitor: 1800, recharge: 33,
+    speed: 104, agility: 0.11, turret: 'small', turrets: 2, damage: 30, cycle: 3.6, range: 3200,
+    modules: ['paint'], pdc: 0.35, hangar: 6,
+    tp: ['++ 机库容量', '++ 舰载机伤害', '++ 结构强度'],
+  },
+  SC890: {
+    id: 'SC890', name: 'SC-890 突击航母', hull: 'carrier', role: '突击航母', tag: '机库 + 导弹',
+    desc: '半机库半导弹舱：放一队截击机，同时用导弹补刀，能顶到战线边缘自己打输出。',
+    unlock: 'beacon', cost: 1350, buildTime: 126,
+    shield: 5600, armor: 7000, structure: 8200, capacitor: 1900, recharge: 34,
+    speed: 106, agility: 0.11, turret: 'medium', turrets: 4, damage: 90, cycle: 5.2, range: 5400,
+    modules: ['paint', 'ecm'], pdc: 0.3, hangar: 3,
+    tp: ['++ 导弹伤害', '++ 机库容量', '++ 装甲抗性'],
+  },
+};
+
+export const MODEL_ORDER: readonly ModelId[] = [
+  'AH350', 'AH360', 'AH370', 'KV091', 'KV095', 'NX770', 'NX780', 'DR500', 'SC880', 'SC890',
+];
+
+export const STARTER_MODELS: readonly ModelId[] = ['AH350', 'KV091'];
+
+/** 型号 → 该型号使用的 GLB 船体（全部来自外部下载，见 CREDITS.md） */
+export const MODEL_HULL_FILE: Record<ModelId, string> = {
+  AH350: 'Frigate_AH350', AH360: 'Frigate_AH350', AH370: 'Frigate_AH350',
+  KV091: 'Destroyer_KV091', KV095: 'Destroyer_KV091',
+  NX770: 'Cruiser_NX770', NX780: 'Cruiser_NX770',
+  DR500: 'Battlecruiser_DR500', SC880: 'Carrier_SC880', SC890: 'Carrier_SC880',
+};
+
 /** 战术姿态：改变速度 / 火力 / 射程，代价是别的维度 */
 export type Stance = 'standard' | 'evade' | 'siege' | 'orbit';
 

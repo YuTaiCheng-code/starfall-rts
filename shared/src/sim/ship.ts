@@ -1,6 +1,6 @@
 import {
-  HULLS, HULL_WEAPON, HULL_MODULES, TURRET, SIGNATURE, SHIELD_RECHARGE_PER_SEC, SHIELD_RECHARGE_DELAY, STANCE,
-  type HullClass, type HullProfile, type TurretProfile, type Stance, type ModuleKind,
+  HULLS, TURRET, SIGNATURE, SHIELD_RECHARGE_PER_SEC, SHIELD_RECHARGE_DELAY, STANCE, MODELS,
+  type HullClass, type HullProfile, type TurretProfile, type Stance, type ModuleKind, type ModelId,
 } from '../balance';
 import { createCapacitor, recharge, spend, type CapacitorState } from '../combat/capacitor';
 import { createEwar, speedMultiplier, tickEwar, type EwarState, signatureMultiplier } from '../combat/ewar';
@@ -13,7 +13,16 @@ export class Ship {
   readonly id: number;
   readonly hull: HullClass;
   readonly profile: HullProfile;
+  readonly modelId: ModelId;
   readonly turret: TurretProfile;
+  /** 型号上限（不走船体默认值，型号树才是唯一数值源） */
+  shieldMax: number;
+  armorMax: number;
+  structureMax: number;
+  /** 型号射程 / 单发 / 射击间隔 */
+  gunRange: number;
+  gunDamage: number;
+  gunCycle: number;
   readonly turretTimers: Float64Array;
 
   x = 0;
@@ -69,23 +78,32 @@ export class Ship {
 
   constructor(
     id: number, hull: HullClass, x: number, z: number,
-    heading = 0, variant: 'combat' | 'logi' | 'miner' = 'combat', team = 0,
+    heading = 0, variant: 'combat' | 'logi' | 'miner' = 'combat', team = 0, model?: ModelId,
   ) {
     this.id = id;
     this.hull = hull;
     this.profile = HULLS[hull];
-    this.turret = TURRET[HULL_WEAPON[hull]];
-    this.turretTimers = new Float64Array(this.profile.turrets);
+    this.modelId = model ?? (hull === 'frigate' ? 'AH350' : hull === 'destroyer' ? 'KV091'
+      : hull === 'cruiser' ? 'NX770' : hull === 'battlecruiser' ? 'DR500' : 'SC880');
+    const m = MODELS[this.modelId];
+    this.turret = TURRET[m.turret];
+    this.turretTimers = new Float64Array(m.turrets);
     for (let i = 0; i < this.turretTimers.length; i++) this.turretTimers[i] = i * 0.35;
-    this.shield = this.profile.shield;
-    this.armor = this.profile.armor;
-    this.structure = this.profile.structure;
-    this.cap = createCapacitor(this.profile.capacitor, this.profile.capRecharge);
+    this.shieldMax = m.shield;
+    this.armorMax = m.armor;
+    this.structureMax = m.structure;
+    this.gunRange = m.range;
+    this.gunDamage = m.damage;
+    this.gunCycle = m.cycle;
+    this.shield = m.shield;
+    this.armor = m.armor;
+    this.structure = m.structure;
+    this.cap = createCapacitor(m.capacitor, m.recharge);
     this.x = x;
     this.z = z;
     this.heading = heading;
     this.variant = variant;
-    this.modules = variant === 'logi' ? ['logi'] : variant === 'miner' ? [] : HULL_MODULES[hull];
+    this.modules = variant === 'logi' ? ['logi', 'logi'] : variant === 'miner' ? [] : m.modules;
     this.team = team;
   }
 
@@ -96,7 +114,8 @@ export class Ship {
 
   /** 当前最高速度（含停滞缠绕削减与姿态修正） */
   get maxSpeed(): number {
-    return this.profile.speed * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
+    const base = MODELS[this.modelId].speed;
+    return base * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
   }
 
   /** 姿态给出的火力 / 射程乘数 */
@@ -117,7 +136,7 @@ export class Ship {
     if (this.warpT > 0) {
       // 跃迁：沿锁定航向以 8 倍巡航速度冲刺，最后 0.35s 减速出舱
       const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);
-      const spd = this.profile.speed * boost;
+      const spd = MODELS[this.modelId].speed * boost;
       this.vx = Math.cos(this.heading) * spd;
       this.vz = Math.sin(this.heading) * spd;
       this.x += this.vx * dt;
@@ -138,9 +157,22 @@ export class Ship {
     recharge(this.cap, dt);
     tickEwar(this.ewar, dt);
 
-    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.profile.shield) {
-      this.shield = Math.min(this.profile.shield, this.shield + this.profile.shield * SHIELD_RECHARGE_PER_SEC * dt);
+    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.shieldMax) {
+      this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * SHIELD_RECHARGE_PER_SEC * dt);
     }
+  }
+
+  /** 蓝图强化（传电/装甲/火力改装）在出厂时一次性结算，运行期不再乘算 */
+  retrofit(hp: number, damage: number, cap: number): void {
+    this.shieldMax = Math.round(this.shieldMax * hp);
+    this.armorMax = Math.round(this.armorMax * hp);
+    this.structureMax = Math.round(this.structureMax * hp);
+    this.shield = this.shieldMax;
+    this.armor = this.armorMax;
+    this.structure = this.structureMax;
+    this.cap.capMax = Math.round(this.cap.capMax * cap);
+    this.cap.cap = this.cap.capMax;
+    this.gunDamage = Math.round(this.gunDamage * damage);
   }
 
   /** 扣电开火，返回是否真的打出去了（电不够就是哑火） */
@@ -159,9 +191,9 @@ export function resetShip(s: Ship, x: number, z: number): void {
   s.z = z;
   s.vx = 0;
   s.vz = 0;
-  s.shield = s.profile.shield;
-  s.armor = s.profile.armor;
-  s.structure = s.profile.structure;
+  s.shield = s.shieldMax;
+  s.armor = s.armorMax;
+  s.structure = s.structureMax;
   s.cap.cap = s.cap.capMax;
   s.ewar.jammed = 0;
   s.ewar.webbed = 0;

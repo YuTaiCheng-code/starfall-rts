@@ -4,6 +4,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HULLS, type HullClass } from '../../../shared/src/balance';
 import { mergeByRole } from '../showcase/loader';
+import { HULL_COLORS } from '../data/hullcolors';
 import type { MatLib } from '../showcase/materials';
 
 export interface HullProto {
@@ -36,11 +37,11 @@ export async function loadPrototypes(
   for (const hull of hulls) {
     const key = KEYS[hull];
     const hiDoc = await loader.loadAsync(`./assets/models/runtime/${key}.glb`);
-    const hi = mergeByRole(hiDoc.scene, lib.mats);
+    const hi = mergeByRole(hiDoc.scene, lib.mats, HULL_COLORS[key]);
     const midDoc = await loader.loadAsync(`./assets/models/runtime/${key}_LOD1.glb`);
-    const mid = mergeByRole(midDoc.scene, lib.mats);
+    const mid = mergeByRole(midDoc.scene, lib.mats, HULL_COLORS[key]);
     const farDoc = await loader.loadAsync(`./assets/models/runtime/${key}_LOD2.glb`);
-    const far = mergeByRole(farDoc.scene, lib.mats);
+    const far = mergeByRole(farDoc.scene, lib.mats, HULL_COLORS[key]);
     await MeshoptSimplifier.ready;
     decimateGroup(far.group, 0.02);
     decimateGroup(mid.group, 0.45);
@@ -58,6 +59,18 @@ export async function loadPrototypes(
       g.position.set(-c.x * s, -c.y * s, -c.z * s);
     }
     const proxy = makeProxy(hull, far.group, lib);
+    // 远距盒体代理也带主舰色，否则远处一片灰蓝像未贴图
+    const mainMat = (hi.group.children[0] as THREE.Mesh | undefined)?.material as THREE.MeshStandardMaterial | undefined;
+    if (mainMat?.color) {
+      proxy.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const pm = (m.material as THREE.MeshStandardMaterial).clone();
+        pm.color.copy(mainMat.color);
+        pm.metalness = 0.3; pm.roughness = 0.6;
+        m.material = pm;
+      });
+    }
     out[hull] = {
       hull, hi: hi.group, mid: mid.group, far: far.group, proxy,
       tris: hi.tris, length: HULLS[hull].length,

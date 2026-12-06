@@ -1,0 +1,13 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const W=1440,H=900,sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9489',`--window-size=${W},${H}`,'about:blank'],{stdio:'ignore'});
+await sleep(4000);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9489',defaultViewport:{width:W,height:H},protocolTimeout:600000});
+const p=await br.newPage();
+p.on('pageerror',e=>console.log('[err]',e.message));
+await p.goto('http://127.0.0.1:8100/index.html?shot=lineup',{waitUntil:'load',timeout:180000});
+await p.waitForFunction('window.__ready===true',{timeout:300000}).catch(()=>console.log('no ready'));
+await sleep(6000);
+await p.screenshot({path:'../shots/30_lineup_color.png'});
+await br.close();chrome.kill('SIGKILL');process.exit(0);

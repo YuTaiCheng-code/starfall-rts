@@ -36,7 +36,10 @@ export function createMother(scene: THREE.Scene, world: World, camera: THREE.Per
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
-        m.material = hull;
+        // 母舰走 GLB 自带材质/贴图；只有无贴图的零件才套 hull 兜底
+        // 母舰保留 GLB 材质色（已按贴图均值烘焙），缺失才用 hull 兜底
+        const src = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (!src) m.material = hull;
         m.castShadow = false;
         m.receiveShadow = false;
       }

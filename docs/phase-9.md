@@ -18,3 +18,10 @@
 ## 已知边界
 - 联盟、挂单、聊天记录**只在服务器内存**，进程重启清空；账户仍持久化在 `server/data/accounts.json`。
 - 挂单的矿记在队伍池，不区分具体玩家：同队两人共享矿舱，交易对手方无法指定「只跟某玩家换」。
+
+## 附：模型发灰问题的修复（2026-12-06）
+- 根因一：`mergeByRole` 把每个网格的原始材质全部替换成 5 个共享角色材质（灰蓝/灰），贴图被丢弃；`strip-tex.mjs` 又把 runtime GLB 的贴图全部剥掉，所以整场都是灰模。
+- 根因二：runtime 走 `KHR_mesh_quantization`（position 为归一化整数），合并前直接 `applyMatrix4` 会把舰体拆成碎片。
+- 修复：新增 `tools/colors-json.mjs` 从**原始外部 GLB** 的 baseColor/diffuse 贴图采样每材质代表色，生成 `client/src/data/hullcolors.ts`；`mergeByRole` 按"面积最大材质"给每个角色上色（HSV 饱和度 +20%），并在合并前把 quantized 属性解量化成 Float32。
+- LOD0 保留完整几何（体积大，仅本地/自托管），LOD1/LOD2 继续减面；软渲染 13v12 实测 0.60x 约 7–8 FPS。
+- 未做：没有把 1024 贴图塞回运行时（SwiftShader 下掉到 0.5 FPS），所以现在是"按材质色上色"，不是逐像素贴图细节。

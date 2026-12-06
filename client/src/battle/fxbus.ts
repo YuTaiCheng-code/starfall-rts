@@ -21,17 +21,20 @@ export class FxBus {
       const from = world.ships[e.fromId];
       const to = world.ships[e.toId];
       if (!from || !to) continue;
-      this.a.set(from.x, 0, from.z);
-      this.b.set(to.x, 0, to.z);
-      fx.spawnShot(this.a, this.b, e.hit, cam);
+      this.a.set(from.x, 10, from.z);
+      this.b.set(to.x, 10, to.z);
+      // 武器表现按型号分流：导弹=蓝色曲线小点；轨道炮=黄色直线小点；其余=蓝色脉冲线
+      if (from.modelId === 'KV095' || from.modelId === 'SC890') fx.spawnMissile(this.a, this.b, e.hit);
+      else if (from.modelId === 'DR500') fx.spawnRail(this.a, this.b, e.hit);
+      else fx.spawnPulse(this.a, this.b, e.hit, cam);
     }
     const d: DroneFleet = world.drones;
     for (let i = 0; i < d.eventCount; i++) {
       const e = d.events[i];
       if (!e) continue;
-      this.a.set(e.x1, 0, e.z1);
-      this.b.set(e.x2, 0, e.z2);
-      fx.spawnShot(this.a, this.b, e.hit, cam, e.hit ? 0x35d0c0 : 0x5f7383, 0.14);
+      this.a.set(e.x1, 9, e.z1);
+      this.b.set(e.x2, 9, e.z2);
+      fx.spawnPulse(this.a, this.b, e.hit, cam);
     }
   }
 

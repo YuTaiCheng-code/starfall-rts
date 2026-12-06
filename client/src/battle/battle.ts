@@ -394,6 +394,18 @@ async function boot(): Promise<void> {
     openPlanet: () => { starmap.close(); planet?.openPanel(); },
     planetSurface: (on: boolean) => planet?.showSurface(on),
     planetLaunch: () => planet?.launchPods(),
+    fxDemo: () => {
+      const cam = camera.position;
+      const m1 = new THREE.Vector3(700, 10, -20), m2 = new THREE.Vector3(1080, 10, -20);
+      fx.spawnMissile(m1, m2, true);
+      const r1 = new THREE.Vector3(700, 10, 140), r2 = new THREE.Vector3(1000, 10, 140);
+      fx.spawnRail(r1, r2, true);
+      fx.update(0.1);
+      const a = new THREE.Vector3(700, 10, -180), b = new THREE.Vector3(1020, 10, -180);
+      fx.spawnPulse(a, b, true, cam);
+      bscene.rig.target.set(900, 0, 0); bscene.rig.dist = 600; bscene.rig.pitch = 0.95;
+      paused = true;
+    },
     openDock: (id?: ModelId) => panels?.openDock(id),
     openBP: (id?: ModelId) => panels?.openBP(id),
     grantTP: (n: number) => panels?.grant(n),

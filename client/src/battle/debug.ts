@@ -35,6 +35,7 @@ export interface DebugDeps {
   openPlanet: () => void;
   planetSurface: (on: boolean) => void;
   planetLaunch: () => void;
+  fxDemo: () => void;
   net: any;
   isPlayer: (id: number) => boolean;
   autoTarget: () => void;
@@ -152,6 +153,7 @@ export function createDebug(d: DebugDeps): Record<string, any> {
     openPlanet: () => d.openPlanet(),
     planetSurface: (on: boolean) => d.planetSurface(on),
     planetLaunch: () => d.planetLaunch(),
+    fxDemo: () => d.fxDemo(),
     openDock: (id?: ModelId) => d.openDock(id),
     openBP: (id?: ModelId) => d.openBP(id),
     grantTP: (n: number) => d.grantTP(n),

@@ -1,0 +1,15 @@
+import puppeteer from 'puppeteer-core';import{spawn}from'node:child_process';
+const W=1440,H=900,sleep=ms=>new Promise(r=>setTimeout(r,ms));const port=9499;
+const c=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader',`--remote-debugging-port=${port}`,`--window-size=${W},${H}`,'about:blank'],{stdio:'ignore'});await sleep(1800);
+const br=await puppeteer.connect({browserURL:`http://127.0.0.1:${port}`,defaultViewport:{width:W,height:H},protocolTimeout:600000});const p=await br.newPage();
+p.on('pageerror',e=>console.log('[err]',e.message));
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'domcontentloaded',timeout:180000});
+await p.waitForSelector('#auth.on',{timeout:60000}).catch(()=>{});
+await p.evaluate(()=>document.getElementById('auGuest')?.click());
+await p.waitForFunction('window.__ready===true',{timeout:300000});await sleep(1000);
+await p.evaluate(()=>{const b=window.__battle;b.offline();b.quality(0.5,false,0);b.fxDemo();});
+await sleep(80); await p.screenshot({path:'../shots/47_weapons_080.png'});
+await sleep(180); await p.screenshot({path:'../shots/47_weapons_260.png'});
+await sleep(260); await p.screenshot({path:'../shots/47_weapons_520.png'});
+console.log('ok', await p.evaluate(()=>window.__battle.stats()));
+await br.close();c.kill('SIGKILL');process.exit(0);

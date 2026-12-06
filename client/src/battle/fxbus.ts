@@ -24,8 +24,8 @@ export class FxBus {
       this.a.set(from.x, 10, from.z);
       this.b.set(to.x, 10, to.z);
       // 武器表现按型号分流：导弹=蓝色曲线小点；轨道炮=黄色直线小点；其余=蓝色脉冲线
-      if (from.modelId === 'KV095' || from.modelId === 'SC890') fx.spawnMissile(this.a, this.b, e.hit);
-      else if (from.modelId === 'DR500') fx.spawnRail(this.a, this.b, e.hit);
+      if (from.modelId === 'KV095') fx.spawnMissile(this.a, this.b, e.hit);
+      else if (from.modelId === 'SC890' || from.modelId === 'DR500') fx.spawnRail(this.a, this.b, e.hit);
       else fx.spawnPulse(this.a, this.b, e.hit, cam);
     }
     const d: DroneFleet = world.drones;

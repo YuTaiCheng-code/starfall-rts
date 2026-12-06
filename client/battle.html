@@ -109,6 +109,35 @@
   #fps{position:fixed;right:24px;top:193px;font-size:10px;letter-spacing:.12em;color:#42525f;text-align:right}
   #toast{position:fixed;left:50%;top:96px;transform:translateX(-50%);font-size:11px;letter-spacing:.18em;
     color:var(--amber);opacity:0;transition:opacity .18s;pointer-events:none}
+
+  /* 账户门禁：与战场同一套军工面板语言 */
+  .pilotline{display:flex;align-items:center;justify-content:space-between;margin-top:8px;
+    font-size:11px;letter-spacing:.14em;color:var(--data)}
+  .pilotline button{pointer-events:auto;background:none;border:1px solid rgba(53,208,192,.35);color:var(--dim);
+    font:inherit;font-size:10px;letter-spacing:.12em;padding:2px 8px;cursor:pointer}
+  #auth{position:fixed;inset:0;z-index:60;display:none;place-items:center;
+    background:radial-gradient(ellipse at 50% 45%,rgba(20,28,36,.55),rgba(7,10,15,.96) 70%)}
+  #auth.on{display:grid}
+  .au{width:430px;padding:26px 28px 22px;position:relative;background:linear-gradient(180deg,rgba(26,32,40,.96),rgba(9,13,18,.98));
+    border:1px solid rgba(255,176,0,.35);clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
+  .au::after{content:'';position:absolute;inset:4px;border:1px solid rgba(255,176,0,.12);pointer-events:none;clip-path:inherit}
+  .au-head{border-bottom:1px solid rgba(255,176,0,.2);padding-bottom:12px;margin-bottom:14px}
+  .au-title{color:var(--amber);font-size:15px;letter-spacing:.18em}
+  .au-sub{margin-top:6px;font-size:10.5px;letter-spacing:.14em;color:var(--dim)}
+  .au-tabs{display:flex;gap:8px;margin-bottom:16px}
+  .au-tabs button{flex:1;background:none;border:1px solid rgba(255,176,0,.2);color:var(--dim);font:inherit;
+    font-size:11px;letter-spacing:.16em;padding:8px 0;cursor:pointer}
+  .au-tabs button.on{color:var(--amber);border-color:rgba(255,176,0,.6);background:rgba(255,176,0,.06)}
+  .au label{display:block;margin-bottom:12px;font-size:10.5px;letter-spacing:.16em;color:var(--dim)}
+  .au input{display:block;width:100%;margin-top:6px;background:rgba(7,10,15,.9);border:1px solid rgba(53,208,192,.28);
+    color:var(--ink);font:inherit;font-size:13px;letter-spacing:.12em;padding:9px 11px;outline:none}
+  .au input:focus{border-color:rgba(255,176,0,.65);box-shadow:inset 2px 0 0 var(--amber)}
+  #auErr{min-height:16px;font-size:11px;letter-spacing:.1em;color:var(--danger);margin-bottom:8px}
+  #auGo{width:100%;background:rgba(255,176,0,.12);border:1px solid rgba(255,176,0,.55);color:var(--amber);
+    font:inherit;font-size:12px;letter-spacing:.2em;padding:11px 0;cursor:pointer}
+  #auGuest{width:100%;margin-top:9px;background:none;border:1px solid rgba(125,143,158,.3);color:var(--dim);
+    font:inherit;font-size:11px;letter-spacing:.16em;padding:8px 0;cursor:pointer}
+  .au-foot{margin-top:14px;font-size:10px;letter-spacing:.06em;color:#4f6272;text-align:center}
 </style>
 </head>
 <body>
@@ -117,6 +146,7 @@
     <h1>STARFALL // TACTICAL COMMAND</h1>
     <div class="rule"></div>
     <div class="meta"><span>SECTOR 7 · DEEP VOID</span><span id="clock">T+00:00</span><span>30 HZ AUTHORITY</span></div>
+    <div class="pilotline"><span id="pilot">PILOT // GUEST</span><button id="signOut">SIGN OUT</button></div>
     <div class="ore"><span>ORE</span><b id="oreVal">00000</b><i id="oreRate">+0/s</i><span class="ho">HOSTILE</span><b id="oreFoe" class="foe">00000</b></div>
   </div>
 
@@ -179,6 +209,24 @@
   <div id="fps">— FPS</div>
   <div id="toast"></div>
   <div id="loading">LINKING SENSOR GRID …</div>
+
+<div id="auth">
+  <div class="au">
+    <div class="au-head">
+      <div class="au-title">STARFALL // ACCESS CONTROL</div>
+      <div class="au-sub">SECTOR 7 · FLEET COMMAND UPLINK · 30 HZ AUTHORITY</div>
+    </div>
+    <div class="au-tabs">
+      <button data-au-tab="login" class="on">LOGIN</button><button data-au-tab="register">REGISTER</button>
+    </div>
+    <label>CALLSIGN<input id="auName" maxlength="16" autocomplete="username" spellcheck="false" placeholder="AH350"></label>
+    <label>PASSWORD<input id="auPass" type="password" maxlength="64" autocomplete="current-password" placeholder="••••••"></label>
+    <div id="auErr"></div>
+    <button id="auGo">AUTHENTICATE</button>
+    <button id="auGuest">ENTER AS GUEST</button>
+    <div class="au-foot">呼号 3-16 字符 · 密码 6-64 位 · scrypt 加盐存储 · TOKEN 7D</div>
+  </div>
+</div>
 </div>
 <script type="module" src="./battle.js"></script>
 </body>

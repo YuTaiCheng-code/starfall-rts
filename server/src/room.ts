@@ -12,6 +12,7 @@ interface Peer {
   id: number;
   team: 0 | 1;
   token: string;
+  name?: string;
   ws: WebSocket | null;
   /** 掉线后保留席位的到期时间（ms） */
   expires: number;
@@ -59,12 +60,13 @@ export class Room {
   }
 
   /** 分配席位：有 token 且未过期就原座复归，否则给空位 */
-  join(ws: WebSocket, token?: string): Peer {
+  join(ws: WebSocket, token?: string, name?: string): Peer {
     const now = Date.now();
     let peer = token ? this.peers.find((p) => p.token === token) : undefined;
     if (peer) {
       peer.ws = ws;
       peer.expires = 0;
+      if (name) peer.name = name;
     } else {
       const free = [0, 1].find((t) => !this.peers.some((p) => p.team === t && p.ws !== null));
       const team: 0 | 1 = (free ?? 0) as 0 | 1;
@@ -72,6 +74,7 @@ export class Room {
         id: this.nextPeerId++,
         team,
         token: `sf-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
+        name,
         ws,
         expires: 0,
       };
@@ -80,7 +83,7 @@ export class Room {
     }
     this.send(peer, {
       t: 'welcome', playerId: peer.id, team: peer.team, token: peer.token,
-      seed: this.seed, tick: this.world.stats.tick,
+      seed: this.seed, tick: this.world.stats.tick, name: peer.name,
     });
     this.sendSnapshot(peer);
     this.broadcastPeers();

@@ -872,8 +872,8 @@ function spawnSide(world, baseX, team, rng) {
   return out;
 }
 var ORE_FIELDS = [
-  { x: -2450, z: -1450, r: 560, total: 14e3 },
-  { x: 2500, z: 1400, r: 620, total: 18e3 }
+  { x: -1680, z: -1260, r: 420, total: 9e3 },
+  { x: 1680, z: 1260, r: 450, total: 12e3 }
 ];
 var STATIONS = [
   { team: 0, x: -880, z: -760 },
@@ -953,7 +953,7 @@ function tickMining(world, dt) {
       const f = world.fields[s.fieldId];
       if (!f || f.ore <= 0) {
         s.fieldId = pickField(world, s);
-        return;
+        continue;
       }
       const dx2 = f.x - s.x;
       const dz2 = f.z - s.z;
@@ -962,7 +962,7 @@ function tickMining(world, dt) {
         s.heading = Math.atan2(dz2, dx2);
         s.throttle = ECONOMY.minerSpeed;
         s.hasMove = false;
-        return;
+        continue;
       }
       s.minePhase = "mining";
     }
@@ -970,23 +970,26 @@ function tickMining(world, dt) {
       const f = world.fields[s.fieldId];
       if (!f || f.ore <= 0) {
         s.minePhase = "toStation";
-        return;
+        continue;
       }
       const dx2 = s.x - f.x;
       const dz2 = s.z - f.z;
       const d2 = Math.max(1, Math.hypot(dx2, dz2));
-      const tangent = Math.atan2(dz2, dx2) + Math.PI / 2;
       const inward = Math.atan2(-dz2, -dx2);
-      s.heading = tangent * 0.75 + inward * 0.25;
-      const orbitR = f.r * 0.86;
-      if (d2 > orbitR + 40) s.heading = Math.atan2(-dz2, -dx2);
+      s.heading = inward;
+      const slot = s.id % 3;
+      const orbitR = f.r * (0.62 + slot * 0.12);
+      const tangent = Math.atan2(dz2, dx2) + Math.PI / 2;
+      if (d2 > orbitR + 70) s.heading = inward;
+      else if (d2 < orbitR - 70) s.heading = Math.atan2(dz2, dx2);
+      else s.heading = tangent;
       s.throttle = ECONOMY.minerSpeed * 0.55;
       s.hasMove = false;
       const take = Math.min(ECONOMY.mineRate * dt, f.ore, ECONOMY.cargo - s.cargo);
       s.cargo += take;
       f.ore -= take;
       if (s.cargo >= ECONOMY.cargo) s.minePhase = "toStation";
-      return;
+      continue;
     }
     const dx = station.x - s.x;
     const dz = station.z - s.z;
@@ -1103,7 +1106,7 @@ var World = class {
     }
     this.stats.kills += this.drones.tick(dt, this.ships, this.now);
     for (const s of this.ships) {
-      if (!s.alive || s.targetId < 0) continue;
+      if (!s.alive || s.targetId < 0 || s.warpT > 0) continue;
       const t = this.ships[s.targetId];
       if (!t || !t.alive) {
         s.targetId = -1;
@@ -1163,6 +1166,7 @@ var World = class {
   }
   /** 朝向移动目标点；到达后自动停船（RTS 的"到位"语义） */
   steer(s) {
+    if (s.variant === "miner") return;
     if (!s.hasMove) {
       s.throttle = 0;
       return;
@@ -1237,12 +1241,13 @@ var Room = class {
     }
   }
   /** 分配席位：有 token 且未过期就原座复归，否则给空位 */
-  join(ws, token) {
+  join(ws, token, name) {
     const now = Date.now();
     let peer = token ? this.peers.find((p) => p.token === token) : void 0;
     if (peer) {
       peer.ws = ws;
       peer.expires = 0;
+      if (name) peer.name = name;
     } else {
       const free = [0, 1].find((t) => !this.peers.some((p) => p.team === t && p.ws !== null));
       const team = free ?? 0;
@@ -1250,6 +1255,7 @@ var Room = class {
         id: this.nextPeerId++,
         team,
         token: `sf-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
+        name,
         ws,
         expires: 0
       };
@@ -1262,7 +1268,8 @@ var Room = class {
       team: peer.team,
       token: peer.token,
       seed: this.seed,
-      tick: this.world.stats.tick
+      tick: this.world.stats.tick,
+      name: peer.name
     });
     this.sendSnapshot(peer);
     this.broadcastPeers();
@@ -1392,11 +1399,173 @@ var Room = class {
   }
 };
 
+// server/src/auth.ts
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+var DIR = new URL("../data/", import.meta.url);
+var FILE = new URL("accounts.json", DIR);
+var SECRET_FILE = new URL("secret", DIR);
+var TTL = 7 * 24 * 3600 * 1e3;
+function ensureDir() {
+  if (!existsSync(DIR)) mkdirSync(DIR, { recursive: true });
+}
+function load() {
+  ensureDir();
+  if (!existsSync(FILE)) return { accounts: [] };
+  try {
+    return JSON.parse(readFileSync(FILE, "utf8"));
+  } catch {
+    return { accounts: [] };
+  }
+}
+function save(db) {
+  ensureDir();
+  const tmp = new URL("accounts.tmp", DIR);
+  writeFileSync(tmp, JSON.stringify(db, null, 2));
+  renameSync(tmp, FILE);
+}
+var secret = "";
+function key() {
+  if (secret) return secret;
+  ensureDir();
+  if (existsSync(SECRET_FILE)) {
+    secret = readFileSync(SECRET_FILE, "utf8").trim();
+  } else {
+    secret = randomBytes(32).toString("hex");
+    writeFileSync(SECRET_FILE, secret, { mode: 384 });
+  }
+  return secret;
+}
+var hashPass = (pass, salt) => scryptSync(pass, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex");
+var sign = (payload) => createHmac("sha256", key()).update(payload).digest("base64url").slice(0, 32);
+function issueToken(acc) {
+  const exp = Date.now() + TTL;
+  const payload = `${acc.id}.${exp}`;
+  return `${payload}.${sign(payload)}`;
+}
+function verifyToken(token) {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [id, exp, sig] = parts;
+  if (Number(exp) < Date.now()) return null;
+  const expect = sign(`${id}.${exp}`);
+  if (sig.length !== expect.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+  return load().accounts.find((a) => a.id === id) ?? null;
+}
+function markActive(acc) {
+  const db = load();
+  const row = db.accounts.find((a) => a.id === acc.id);
+  if (!row) return;
+  row.lastLogin = Date.now();
+  row.battles++;
+  save(db);
+}
+var NAME_RE = /^[A-Za-z0-9_\-\u4e00-\u9fa5]{3,16}$/;
+function send(res, code, obj) {
+  res.writeHead(code, {
+    "content-type": "application/json",
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type, authorization"
+  });
+  res.end(JSON.stringify(obj));
+}
+async function readBody(req) {
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 4096) throw new Error("BODY_TOO_LARGE");
+  }
+  try {
+    return JSON.parse(raw || "{}");
+  } catch {
+    return {};
+  }
+}
+function publicView(a, token) {
+  return { name: a.name, battles: a.battles, createdAt: a.createdAt, ...token ? { token } : {} };
+}
+async function route(req, res) {
+  const url = (req.url ?? "/").split("?")[0];
+  if (!url.startsWith("/auth/")) return false;
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "content-type, authorization",
+      "access-control-allow-methods": "GET, POST, OPTIONS"
+    });
+    res.end();
+    return true;
+  }
+  if (req.method === "POST" && (url === "/auth/register" || url === "/auth/login")) {
+    const body = await readBody(req);
+    const name = String(body.name ?? "").trim();
+    const pass = String(body.password ?? "");
+    if (!NAME_RE.test(name)) {
+      send(res, 400, { error: "CALLSIGN 3-16 \u5B57\u7B26\uFF1A\u5B57\u6BCD/\u6570\u5B57/_/-/\u6C49\u5B57" });
+      return true;
+    }
+    if (pass.length < 6 || pass.length > 64) {
+      send(res, 400, { error: "\u5BC6\u7801\u9700 6-64 \u4F4D" });
+      return true;
+    }
+    const db = load();
+    const exists = db.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    if (url === "/auth/register") {
+      if (exists) {
+        send(res, 409, { error: "\u547C\u53F7\u5DF2\u88AB\u5360\u7528" });
+        return true;
+      }
+      const salt = randomBytes(16).toString("hex");
+      const acc = {
+        id: randomBytes(8).toString("hex"),
+        name,
+        salt,
+        hash: hashPass(pass, salt),
+        createdAt: Date.now(),
+        lastLogin: Date.now(),
+        battles: 0
+      };
+      db.accounts.push(acc);
+      save(db);
+      send(res, 201, publicView(acc, issueToken(acc)));
+      return true;
+    }
+    if (!exists || !timingSafeEqual(Buffer.from(exists.hash), Buffer.from(hashPass(pass, exists.salt)))) {
+      send(res, 401, { error: "\u547C\u53F7\u6216\u5BC6\u7801\u9519\u8BEF" });
+      return true;
+    }
+    exists.lastLogin = Date.now();
+    exists.battles++;
+    save(db);
+    send(res, 200, publicView(exists, issueToken(exists)));
+    return true;
+  }
+  if (req.method === "GET" && url === "/auth/me") {
+    const bearer = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    const acc = verifyToken(bearer);
+    if (!acc) {
+      send(res, 401, { error: "TOKEN EXPIRED" });
+      return true;
+    }
+    send(res, 200, publicView(acc));
+    return true;
+  }
+  send(res, 404, { error: "NOT FOUND" });
+  return true;
+}
+function handleAuth(req, res) {
+  if (!(req.url ?? "").startsWith("/auth/")) return false;
+  void route(req, res).catch(() => send(res, 400, { error: "BAD REQUEST" }));
+  return true;
+}
+
 // server/src/index.ts
 var PORT = Number(process.env.PORT ?? 8787);
 var room = new Room();
 var peers = /* @__PURE__ */ new WeakMap();
 var http = createServer((req, res) => {
+  if (handleAuth(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, ...room.status(), hz: TICK_HZ }));
@@ -1415,7 +1584,9 @@ wss.on("connection", (ws) => {
       return;
     }
     if (msg.t === "hello") {
-      peer = room.join(ws, msg.token);
+      const acc = verifyToken(msg.auth);
+      if (acc) markActive(acc);
+      peer = room.join(ws, msg.token, acc?.name);
       peers.set(ws, peer);
       return;
     }

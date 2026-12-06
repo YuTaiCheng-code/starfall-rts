@@ -3,12 +3,14 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { TICK_HZ } from '../../shared/src/balance';
 import type { ClientMsg } from '../../shared/src/net/protocol';
 import { Room } from './room';
+import { handleAuth, verifyToken, markActive } from './auth';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const room = new Room();
 const peers = new WeakMap<WebSocket, ReturnType<Room['join']>>();
 
 const http = createServer((req, res) => {
+  if (handleAuth(req, res)) return;
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, ...room.status(), hz: TICK_HZ }));
@@ -29,7 +31,9 @@ wss.on('connection', (ws) => {
       return;
     }
     if (msg.t === 'hello') {
-      peer = room.join(ws, msg.token);
+      const acc = verifyToken(msg.auth);
+      if (acc) markActive(acc);
+      peer = room.join(ws, msg.token, acc?.name);
       peers.set(ws, peer);
       return;
     }

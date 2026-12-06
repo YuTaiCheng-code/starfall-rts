@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { World } from '../../../shared/src/sim/world';
 import { createFieldOrders } from './fieldorder';
-
+import { gate, signOut } from '../auth';
 import type { Formation, Stance, HullClass } from '../../../shared/src/balance';
 import { createDebug } from './debug';
 import { createMaterials } from '../showcase/materials';
@@ -67,7 +67,6 @@ let protos: Record<HullClass, HullProto> | null = null;
 const NET = new URLSearchParams(location.search).has('net');
 let net: NetClient | null = NET ? new NetClient(`ws://${location.hostname}:8787`) : null;
 const SCN_SEED = 20261205;
-
 const fieldOrders = createFieldOrders({
   world, selected: selectedShips, fx, toast, sendCmd,
   belt: () => belt, camera, ray, ndc, width: W, height: H,
@@ -311,6 +310,8 @@ async function boot(): Promise<void> {
     if (loading) loading.textContent = `LINKING SENSOR GRID … ${done}/${total} ${key}`;
   });
   if (loading) loading.style.display = 'none';
+  await gate();
+  document.getElementById('signOut')?.addEventListener('click', signOut);
 
   spawnScenario(world, SCN_SEED);
   belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate);

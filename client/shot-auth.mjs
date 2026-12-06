@@ -1,0 +1,24 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const W=1440,H=900,sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9450',`--window-size=${W},${H}`,'about:blank'],{stdio:'ignore'});
+await sleep(1500);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9450',defaultViewport:{width:W,height:H}});
+const p=await br.newPage();
+p.on('pageerror',(e)=>console.log('[err]',e.message));
+await p.goto('http://127.0.0.1:8100/battle.html',{waitUntil:'domcontentloaded',timeout:90000});
+await p.waitForSelector('#auth.on',{timeout:60000});
+await p.screenshot({path:'../shots/20_auth_login.png'});
+// 注册一个新呼号
+await p.evaluate(()=>{document.getElementById('auName').value='VEGA-07';});
+await p.evaluate(()=>{document.getElementById('auPass').value='voidrunner';});
+await p.evaluate(()=>{document.querySelector('[data-au-tab="login"]').click();});
+await p.screenshot({path:'../shots/21_auth_register.png'});
+await p.evaluate(()=>{document.getElementById('auGo').click();});
+await p.waitForFunction("!document.getElementById('auth').classList.contains('on')",{timeout:60000});
+await p.waitForFunction('window.__ready===true',{timeout:160000});
+await p.evaluate(()=>{const b=window.__battle;b.quality(1.2,true,0);b.selectAll();b.focusSel(1200,0.75);});
+await sleep(1500);
+await p.screenshot({path:'../shots/22_auth_logged_in.png'});
+console.log('pilot', await p.evaluate(()=>document.getElementById('pilot').textContent));
+await br.close();chrome.kill('SIGKILL');process.exit(0);

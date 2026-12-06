@@ -1,4 +1,5 @@
 import type { Cmd } from '../../../shared/src/net/protocol';
+import { authToken } from '../auth';
 import type { Snap } from '../../../shared/src/net/snapshot';
 
 export type NetStatus = 'connecting' | 'online' | 'reconnecting' | 'offline';
@@ -51,7 +52,7 @@ export class NetClient {
 
   connect(): void {
     const token = sessionStorage.getItem(TOKEN_KEY) ?? undefined;
-    this.worker.postMessage({ t: 'connect', url: this.url, token });
+    this.worker.postMessage({ t: 'connect', url: this.url, token, auth: authToken() });
   }
 
   /** 手动踢掉连接（重连由 worker 自己退避处理），用来演示断线重连 */

@@ -6,12 +6,13 @@ import type { Cmd, ClientMsg, ServerMsg } from '../../../shared/src/net/protocol
  * 主线程只剩"把快照贴到渲染层"，所以 8 FPS 的软渲染也不会把 RTT 测成 400ms。
  */
 type ToWorker =
-  | { t: 'connect'; url: string; token?: string }
+  | { t: 'connect'; url: string; token?: string; auth?: string }
   | { t: 'cmd'; c: Cmd };
 
 let ws: WebSocket | null = null;
 let url = '';
 let token: string | undefined;
+let auth: string | undefined;
 let attempts = 0;
 let closedByUs = false;
 let pingTimer = 0;
@@ -28,7 +29,7 @@ function open(): void {
   ws = new WebSocket(url);
   ws.onopen = () => {
     attempts = 0;
-    sendRaw({ t: 'hello', token });
+    sendRaw({ t: 'hello', token, auth });
     pingTimer = self.setInterval(() => sendRaw({ t: 'ping', ts: Date.now() }), 2000);
     post({ t: 'status', status: 'online' });
   };
@@ -37,7 +38,7 @@ function open(): void {
     try { msg = JSON.parse(ev.data) as ServerMsg; } catch { return; }
     if (msg.t === 'welcome') {
       token = msg.token;
-      post({ t: 'welcome', playerId: msg.playerId, team: msg.team, token: msg.token });
+      post({ t: 'welcome', playerId: msg.playerId, team: msg.team, token: msg.token, name: msg.name });
     } else if (msg.t === 'pong') {
       post({ t: 'pong', rtt: Math.max(0, Date.now() - msg.ts) });
     } else if (msg.t === 'peers') {
@@ -61,6 +62,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   if (m.t === 'connect') {
     url = m.url;
     token = m.token;
+    auth = m.auth;
     closedByUs = false;
     post({ t: 'status', status: attempts === 0 ? 'connecting' : 'reconnecting' });
     open();

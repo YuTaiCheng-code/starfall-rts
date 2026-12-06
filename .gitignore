@@ -10,3 +10,4 @@ assets/**/*.png
 client/dist/
 shots/gif/
 *.log
+server/data/

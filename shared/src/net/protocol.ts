@@ -11,7 +11,7 @@ export type Cmd =
   | { k: 'warp'; ids: number[]; x: number; z: number };
 
 export type ClientMsg =
-  | { t: 'hello'; token?: string }
+  | { t: 'hello'; token?: string; auth?: string }
   | { t: 'cmd'; c: Cmd }
   | { t: 'ping'; ts: number };
 
@@ -19,7 +19,7 @@ export type ClientMsg =
 export type ShipRec = number[];
 
 export type ServerMsg =
-  | { t: 'welcome'; playerId: number; team: number; token: string; seed: number; tick: number }
+  | { t: 'welcome'; playerId: number; team: number; token: string; seed: number; tick: number; name?: string }
   | {
       t: 'snap';
       tick: number;

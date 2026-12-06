@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23070A0F'/%3E%3Crect x='5' y='2' width='6' height='12' fill='%23FFB000'/%3E%3C/svg%3E">
+<meta charset="utf-8" />
+<title>STARFALL // HULL REVIEW BOARD</title>
+<style>
+  :root{
+    --void:#070A0F; --hull:#1A2028; --amber:#FFB000; --data:#35D0C0; --danger:#FF4D3D;
+    --line:rgba(255,176,0,.34); --ink:#C9D3DD; --dim:#7C8894;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--void);color:var(--ink);
+    font-family:'DejaVu Sans Mono',ui-monospace,monospace;font-size:14px;letter-spacing:.02em}
+  #viewport{position:fixed;inset:0;display:block}
+  .hud{position:fixed;inset:0;pointer-events:none;z-index:2}
+  .hud.light{color:#12181e;--line:rgba(20,26,32,.28);--ink:#12181e;--dim:#4a5560}
+
+  /* 切角双线框 */
+  .panel{background:linear-gradient(180deg,rgba(26,32,40,.86),rgba(10,14,19,.92));
+    border:1px solid var(--line);position:relative;
+    clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));}
+  .panel::after{content:'';position:absolute;inset:3px;border:1px solid rgba(255,176,0,.12);
+    clip-path:inherit;pointer-events:none}
+  .hud.light .panel{background:rgba(255,255,255,.72);border-color:#1b2229}
+
+  .title{position:absolute;left:26px;top:22px;padding:16px 22px 15px;min-width:360px}
+  .title h1{margin:0;font-size:19px;letter-spacing:.2em;color:var(--amber);font-weight:600;white-space:nowrap}
+  .title .sub{margin-top:10px;font-size:12px;letter-spacing:.14em;color:#8fa0ae;white-space:nowrap}
+  .title .rule{height:2px;margin:12px 0 10px;background:
+    repeating-linear-gradient(90deg,var(--amber) 0 10px,transparent 10px 16px);opacity:.8}
+  .title .meta{display:flex;gap:18px;font-size:11px;color:#7d8f9e;letter-spacing:.1em;white-space:nowrap}
+
+  .chips{position:absolute;right:26px;top:22px;display:flex;gap:8px}
+  .chip{padding:7px 12px;font-size:10px;letter-spacing:.14em;border:1px solid var(--line);color:var(--dim);
+    background:rgba(10,14,19,.7)}
+  .chip.on{color:var(--void);background:var(--amber);border-color:var(--amber);font-weight:700}
+  .hud.light .chip{background:rgba(255,255,255,.8);border-color:#1b2229;color:#1b2229}
+  .hud.light .chip.on{background:#1b2229;color:#fff;border-color:#1b2229}
+
+  .legend{position:absolute;left:26px;bottom:26px;padding:10px 14px;font-size:10px;line-height:1.9;color:var(--dim)}
+  .legend b{color:var(--amber);font-weight:600}
+
+  .fleet{position:absolute;left:26px;right:26px;bottom:26px;display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  .card{padding:10px 12px 11px}
+  .card .top{display:flex;justify-content:space-between;align-items:baseline}
+  .card .id{font-size:11px;color:var(--amber);letter-spacing:.08em}
+  .card .tri{font-size:9.5px;color:var(--dim)}
+  .card .cls{margin-top:3px;font-size:9.5px;color:var(--dim);letter-spacing:.14em}
+  .bar{height:5px;margin-top:6px;background:#0c1116;border:1px solid rgba(255,255,255,.08);position:relative;overflow:hidden}
+  .bar i{position:absolute;left:0;top:0;bottom:0;display:block}
+  .bar .seg{position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 9px,rgba(7,10,15,.9) 9px 11px)}
+  .rows{margin-top:7px;display:grid;gap:3px}
+  .row{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--dim)}
+  .row span:first-child{width:34px;letter-spacing:.06em}
+  .row .bar{flex:1;margin:0}
+  .sh{background:linear-gradient(90deg,#7fc9ff,#a9dcff)}
+  .ar{background:linear-gradient(90deg,#FFB000,#ffd479)}
+  .st{background:linear-gradient(90deg,#FF4D3D,#ff8b7d)}
+  .ca{background:linear-gradient(90deg,#35D0C0,#8ff3e7)}
+  .pct{width:30px;text-align:right;color:var(--ink)}
+
+  .silrows{position:absolute;left:26px;right:26px;top:0;bottom:0;display:grid;
+    grid-template-rows:repeat(5,1fr);align-items:center;pointer-events:none}
+  .silrow{position:relative;height:100%;border-bottom:1px dashed rgba(20,26,32,.16)}
+  .silrow .tag{position:absolute;left:0;top:10px;font-size:12.5px;letter-spacing:.16em;color:#12181e}
+  .silrows.on-dark .silrow{border-bottom-color:rgba(255,176,0,.14)}
+  .silrows.on-dark .silrow .tag{color:#FFB000;text-shadow:0 1px 0 rgba(0,0,0,.8)}
+  .silrows.on-dark .silrow .tag em{color:#7f909f}
+  .silrows.on-dark .silrow .right{color:#5f7383}
+  .silrow .tag em{font-style:normal;color:#6b7884;margin-left:8px;letter-spacing:.08em;font-size:9px}
+  .silrow .right{position:absolute;right:0;top:10px;font-size:10.5px;color:#4a5560;letter-spacing:.1em;text-align:right}
+
+  .tv{position:absolute;inset:0;display:block}
+  .cell{position:relative;border:1px solid rgba(255,176,0,.18);
+    background:
+      repeating-linear-gradient(0deg,rgba(53,208,192,.05) 0 1px,transparent 1px 34px),
+      repeating-linear-gradient(90deg,rgba(53,208,192,.05) 0 1px,transparent 1px 34px);
+    clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%)}
+  .cell .lab{position:absolute;left:8px;top:6px;font-size:9px;letter-spacing:.12em;color:var(--amber)}
+  .cell .sub{position:absolute;right:8px;top:6px;font-size:8.5px;color:var(--dim);letter-spacing:.1em}
+  .colheads{position:absolute;left:0;right:0;top:0;height:18px;pointer-events:none}
+  .colheads span{position:absolute;transform:translateX(-50%);font-size:10px;letter-spacing:.18em;color:var(--data)}
+  .colhead{position:absolute;top:126px;font-size:10px;letter-spacing:.2em;color:var(--data)}
+  .colhead.a{left:24%;transform:translateX(-50%)}
+  .colhead.b{left:50%;transform:translateX(-50%)}
+  .colhead.c{left:76%;transform:translateX(-50%)}
+
+  .stamp{position:absolute;right:26px;bottom:26px;padding:8px 12px;font-size:9px;letter-spacing:.16em;
+    color:var(--danger);border:1px solid rgba(255,77,61,.45)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="hud" class="hud">
+  <div class="panel title">
+    <h1 id="hTitle">STARFALL // HULL REVIEW</h1>
+    <div class="rule"></div>
+    <div class="sub" id="hSub">FLEET ASSET AUDIT · REV 01 · HARD-SURFACE PASS</div>
+    <div class="meta"><span>CC BY 4.0</span><span>PBR ×5</span><span>LOD READY</span><span>ACES · BLOOM</span></div>
+  </div>
+  <div class="chips">
+    <div class="chip" data-shot="lineup">BEAUTY</div>
+    <div class="chip" data-shot="silhouette">SILHOUETTE</div>
+    <div class="chip" data-shot="threeview">3-VIEW</div>
+  </div>
+  <div id="fleet" class="fleet"></div>
+  <div id="silrows" class="silrows hidden"></div>
+  <div id="tv" class="tv hidden"></div>
+  <div class="stamp hidden" id="stamp">CLASSIFIED // NO CHEMICAL ROCKETS</div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

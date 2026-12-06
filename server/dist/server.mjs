@@ -2164,551 +2164,40 @@ var Room = class {
   }
 };
 
-// server/src/evedb.ts
+// server/src/auth.ts
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 var DIR = new URL("../data/", import.meta.url);
-var FILE = new URL("pilots.json", DIR);
-function ensure() {
+var FILE = new URL("accounts.json", DIR);
+var SECRET_FILE = new URL("secret", DIR);
+var TTL = 7 * 24 * 3600 * 1e3;
+function ensureDir() {
   if (!existsSync(DIR)) mkdirSync(DIR, { recursive: true });
 }
 function load() {
-  ensure();
-  if (!existsSync(FILE)) return { pilots: [] };
+  ensureDir();
+  if (!existsSync(FILE)) return { accounts: [] };
   try {
     return JSON.parse(readFileSync(FILE, "utf8"));
-  } catch {
-    return { pilots: [] };
-  }
-}
-function save(db) {
-  ensure();
-  const tmp = new URL("pilots.tmp", DIR);
-  writeFileSync(tmp, JSON.stringify(db, null, 2));
-  renameSync(tmp, FILE);
-}
-function pilotFor(name) {
-  const db = load();
-  const key2 = name.toLowerCase();
-  let row = db.pilots.find((p) => p.name.toLowerCase() === key2);
-  if (!row) {
-    row = { name, isk: 9e5, ore: 0, ships: ["AH350"], active: "AH350", docked: true, sec: 0, kills: 0, deaths: 0 };
-    db.pilots.push(row);
-    save(db);
-  }
-  if (!row.ships.length) row.ships = ["AH350"];
-  if (!row.active) row.active = row.ships[0] ?? null;
-  return row;
-}
-function savePilot(row) {
-  const db = load();
-  const i = db.pilots.findIndex((p) => p.name.toLowerCase() === row.name.toLowerCase());
-  if (i >= 0) db.pilots[i] = row;
-  else db.pilots.push(row);
-  save(db);
-}
-var SHIP_PRICE = (id) => MODELS[id].cost * 1e3;
-var ORE_PRICE = 6;
-
-// server/src/eve.ts
-var STEP2 = 1 / TICK_HZ;
-var STATION = { x: 0, z: 0 };
-var BELTS = [
-  { x: 1150, z: -880, r: 420, total: 6e4 },
-  { x: -1280, z: 940, r: 470, total: 8e4 }
-];
-var RAT_MODELS = ["AH350", "AH350", "AH360", "KV091", "AH370"];
-var EveRoom = class {
-  world;
-  seed = 20261206;
-  peers = [];
-  nextPeer = 1;
-  social = new Social();
-  snapTimer = 0;
-  ratTimer = 0;
-  chatAt = /* @__PURE__ */ new Map();
-  stationId = 0;
-  constructor() {
-    this.world = new World(this.seed);
-    this.world.nextPirateAt = 1e9;
-    const station = new Ship(0, "carrier", STATION.x, STATION.z, 0, "combat", 0, "SC880");
-    station.invulnerable = true;
-    station.docked = true;
-    station.throttle = 0;
-    this.world.add(station);
-    this.stationId = station.id;
-    this.world.stations[0] = { team: 0, x: STATION.x, z: STATION.z };
-    BELTS.forEach((b, i) => this.world.fields.push({ id: i, x: b.x, z: b.z, r: b.r, ore: b.total, total: b.total }));
-    for (let i = 0; i < 4; i++) this.spawnRat(i);
-  }
-  spawnRat(i) {
-    const belt = BELTS[i % 2];
-    const a = i * 2.1 % (Math.PI * 2);
-    const model = RAT_MODELS[i % RAT_MODELS.length];
-    const hull = MODELS[model].hull;
-    const s = new Ship(
-      this.world.ships.length,
-      hull,
-      belt.x + Math.cos(a) * belt.r * 0.75,
-      belt.z + Math.sin(a) * belt.r * 0.75,
-      a,
-      "combat",
-      2,
-      model
-    );
-    this.world.add(s);
-  }
-  join(ws, token, name) {
-    const callsign = name ?? `CAPSULEER-${this.nextPeer}`;
-    const pilot = pilotFor(callsign);
-    pilot.docked = true;
-    savePilot(pilot);
-    let peer = this.peers.find((p) => p.name.toLowerCase() === callsign.toLowerCase() && p.ws === null);
-    if (peer) {
-      peer.ws = ws;
-      const old = this.world.ships[peer.shipId];
-      if (old && old.alive) {
-        old.docked = true;
-        old.invulnerable = true;
-        old.x = STATION.x;
-        old.z = STATION.z;
-      }
-      peer.pilot.docked = true;
-      peer.dirty = true;
-    } else {
-      peer = { id: this.nextPeer++, name: callsign, ws, pilot, shipId: -1, wrecked: false, dirty: true };
-      this.peers.push(peer);
-      this.materialize(peer);
-    }
-    this.send(peer, {
-      t: "welcome",
-      playerId: peer.id,
-      team: 0,
-      token: `eve-${peer.id}-${Date.now().toString(36)}`,
-      seed: this.seed,
-      tick: this.world.stats.tick,
-      name: peer.name,
-      shipId: peer.shipId
-    });
-    this.sendPilot(peer);
-    this.sendSnapshot(peer);
-    for (const c of this.social.chatLog.slice(-12)) this.send(peer, { t: "chat", ch: c.ch, from: c.from, tag: c.tag, text: c.text, ts: c.ts });
-    this.send(peer, { t: "social", me: this.social.allyOf(peer.id), alliances: this.social.listAllies() });
-    return peer;
-  }
-  /** 把角色当前的活跃舰放进世界；停靠状态则在站内待命 */
-  materialize(peer) {
-    const model = peer.pilot.active;
-    if (!model) {
-      peer.shipId = -1;
-      return;
-    }
-    const hull = MODELS[model].hull;
-    const docked = peer.pilot.docked;
-    const s = new Ship(
-      this.world.ships.length,
-      hull,
-      STATION.x + (docked ? 0 : 250),
-      STATION.z + (docked ? 0 : 330),
-      0,
-      "combat",
-      0,
-      model
-    );
-    s.manual = true;
-    s.weaponsOn = false;
-    s.docked = docked;
-    s.invulnerable = docked;
-    s.cargoMax = 1200;
-    this.world.add(s);
-    peer.shipId = s.id;
-    peer.wrecked = false;
-  }
-  sendPilot(peer) {
-    const p = {
-      name: peer.pilot.name,
-      isk: Math.round(peer.pilot.isk),
-      ore: Math.round(peer.pilot.ore),
-      active: peer.pilot.active,
-      ships: peer.pilot.ships.slice(),
-      docked: peer.pilot.docked,
-      sec: peer.pilot.sec,
-      kills: peer.pilot.kills,
-      deaths: peer.pilot.deaths,
-      systemSec: 0.4,
-      home: { x: STATION.x, z: STATION.z },
-      corp: this.social.allyOf(peer.id)?.tag,
-      shipId: peer.shipId
-    };
-    this.send(peer, { t: "pilot", p });
-    peer.dirty = false;
-  }
-  leave(peer) {
-    peer.ws = null;
-    const s = this.world.ships[peer.shipId];
-    if (s && s.alive) {
-      s.docked = true;
-      s.invulnerable = true;
-    }
-  }
-  onMessage(peer, msg) {
-    if (msg.t === "ping") {
-      this.send(peer, { t: "pong", ts: msg.ts });
-      return;
-    }
-    if (msg.t === "social") {
-      this.onSocial(peer, msg);
-      return;
-    }
-    if (msg.t === "trade") {
-      this.send(peer, { t: "notice", text: "\u5E02\u573A\u5DF2\u53D6\u4EE3\u73A9\u5BB6\u6302\u5355\uFF1A\u505C\u9760\u540E\u5728 MARKET \u9875\u4EA4\u6613", kind: "warn" });
-      return;
-    }
-    if (msg.t !== "cmd") return;
-    this.applyCmd(peer, msg.c);
-    if (peer.dirty) this.sendPilot(peer);
-  }
-  onSocial(peer, msg) {
-    if (msg.t === "trade") return;
-    if (msg.a === "chat") {
-      const last = this.chatAt.get(peer.id) ?? 0;
-      if (Date.now() - last < 700) return;
-      this.chatAt.set(peer.id, Date.now());
-      const text = msg.text.trim().slice(0, 140);
-      if (!text) return;
-      const corp = this.social.allyOf(peer.id);
-      if (msg.ch === "alliance" && !corp) {
-        this.send(peer, { t: "notice", text: "\u5C1A\u672A\u52A0\u5165\u519B\u56E2", kind: "warn" });
-        return;
-      }
-      this.social.addChat(msg.ch, peer.name, text, corp?.tag);
-      const line = { t: "chat", ch: msg.ch, from: peer.name, tag: corp?.tag, text, ts: Date.now() };
-      for (const p of this.peers) {
-        if (!p.ws || p.ws.readyState !== 1) continue;
-        if (msg.ch === "alliance" && this.social.allyOf(p.id)?.id !== corp?.id) continue;
-        this.send(p, line);
-      }
-    } else if (msg.a === "allyCreate") {
-      const r = this.social.create(peer.id, msg.name, msg.tag, peer.name);
-      this.send(peer, { t: "notice", text: r.ok ? `\u519B\u56E2 [${msg.tag.toUpperCase()}] \u5DF2\u5EFA\u7ACB` : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
-      this.broadcastSocial();
-    } else if (msg.a === "allyJoin") {
-      const r = this.social.join(peer.id, msg.id, peer.name);
-      this.send(peer, { t: "notice", text: r.ok ? "\u5DF2\u52A0\u5165\u519B\u56E2" : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
-      this.broadcastSocial();
-    } else {
-      this.social.leave(peer.id);
-      this.send(peer, { t: "notice", text: "\u5DF2\u9000\u51FA\u519B\u56E2", kind: "ok" });
-      this.broadcastSocial();
-    }
-  }
-  broadcastSocial() {
-    for (const p of this.peers) {
-      if (!p.ws || p.ws.readyState !== 1) continue;
-      this.send(p, { t: "social", me: this.social.allyOf(p.id), alliances: this.social.listAllies() });
-      if (p.dirty) this.sendPilot(p);
-      else this.sendPilot(p);
-    }
-  }
-  ownShip(peer) {
-    const s = this.world.ships[peer.shipId];
-    return s && s.alive ? s : void 0;
-  }
-  applyCmd(peer, c) {
-    const s = this.ownShip(peer);
-    if (!s) {
-      if (c.k === "undock") this.undock(peer);
-      return;
-    }
-    if (c.k === "lock") {
-      const t = this.world.ships[c.target];
-      if (!t || !t.alive || t.docked || t.invulnerable || t.id === s.id) {
-        this.send(peer, { t: "notice", text: "\u76EE\u6807\u65E0\u6548", kind: "warn" });
-        return;
-      }
-      s.targetId = c.target;
-      s.lockTarget = c.target;
-      s.lockTimer = 0;
-      s.lockedTarget = -1;
-      s.weaponsOn = true;
-    } else if (c.k === "weapons") {
-      s.weaponsOn = c.on;
-    } else if (c.k === "flight") {
-      const t = this.world.ships[c.target];
-      if (c.mode !== "stop" && (!t || !t.alive)) return;
-      s.flightMode = c.mode;
-      s.flightAnchor = c.target;
-      s.flightRange = Math.max(120, Math.min(3500, c.range));
-      s.hasMove = false;
-      s.mining = false;
-    } else if (c.k === "mining") {
-      if (c.on && !this.nearBelt(s)) {
-        this.send(peer, { t: "notice", text: "\u91C7\u77FF\u6FC0\u5149\u8D85\u51FA\u5C04\u7A0B\uFF1A\u5148\u98DE\u8FD1\u9668\u77F3\u5E26", kind: "warn" });
-        return;
-      }
-      s.mining = c.on;
-      if (c.on) {
-        s.flightMode = "stop";
-        s.throttle = 0.25;
-      }
-    } else if (c.k === "dock") {
-      this.dock(peer);
-    } else if (c.k === "undock") {
-      this.undock(peer);
-    } else if (c.k === "buyShip") {
-      this.buyShip(peer, c.id);
-    } else if (c.k === "activate") {
-      this.activate(peer, c.id);
-    } else if (c.k === "sellOre") {
-      const amount = Math.max(0, Math.min(peer.pilot.ore, Math.round(c.amount)));
-      if (amount <= 0) return;
-      peer.pilot.ore -= amount;
-      peer.pilot.isk += amount * ORE_PRICE;
-      savePilot(peer.pilot);
-      peer.dirty = true;
-      this.send(peer, { t: "notice", text: `\u552E\u51FA ${amount} ORE \xB7 +${(amount * ORE_PRICE).toLocaleString()} ISK`, kind: "ok" });
-    } else if (c.k === "repair") {
-      if (!s.docked) return;
-      s.shield = s.shieldMax;
-      s.armor = s.armorMax;
-      s.structure = s.structureMax;
-      s.cap.cap = s.cap.capMax;
-    } else if (c.k === "move") {
-      if (s.docked) return;
-      const ids = c.ids.filter((id) => id === s.id);
-      if (!ids.length) return;
-      s.flightMode = "stop";
-      s.flightAnchor = -1;
-      s.moveX = c.x;
-      s.moveZ = c.z;
-      s.hasMove = true;
-      s.throttle = 1;
-      s.mining = false;
-    } else if (c.k === "attack") {
-      const t = this.world.ships[c.target];
-      if (t && t.alive && !t.docked && !t.invulnerable && t.id !== s.id) {
-        s.targetId = c.target;
-        s.lockTarget = c.target;
-        s.lockTimer = 0;
-        s.weaponsOn = true;
-      }
-    } else if (c.k === "warp") {
-      if (!s.docked) issueWarp([s], c.x, c.z);
-    }
-  }
-  nearBelt(s) {
-    for (const f of this.world.fields) {
-      if (f.ore > 0 && Math.hypot(s.x - f.x, s.z - f.z) - f.r < 260) return true;
-    }
-    return false;
-  }
-  dock(peer) {
-    const s = this.ownShip(peer);
-    if (!s) return;
-    const d = Math.hypot(s.x - STATION.x, s.z - STATION.z);
-    if (d > 320) {
-      this.send(peer, { t: "notice", text: `\u8DDD\u7A7A\u95F4\u7AD9 ${(d / 1e3).toFixed(1)}km\uFF1A\u5148\u63A5\u8FD1\u5230 300m`, kind: "warn" });
-      return;
-    }
-    s.docked = true;
-    s.invulnerable = true;
-    s.throttle = 0;
-    s.flightMode = "stop";
-    s.mining = false;
-    s.weaponsOn = false;
-    s.targetId = -1;
-    s.lockTarget = -1;
-    s.lockedTarget = -1;
-    s.x = STATION.x;
-    s.z = STATION.z;
-    s.shield = s.shieldMax;
-    s.armor = s.armorMax;
-    s.structure = s.structureMax;
-    s.cap.cap = s.cap.capMax;
-    peer.pilot.docked = true;
-    peer.pilot.ore += s.cargo;
-    s.cargo = 0;
-    savePilot(peer.pilot);
-    peer.dirty = true;
-    this.send(peer, { t: "notice", text: "DOCKED \xB7 \u8230\u8239\u5DF2\u4FEE\u590D\uFF0C\u77FF\u77F3\u8F6C\u5165\u7A7A\u95F4\u7AD9\u4ED3\u5E93", kind: "ok" });
-  }
-  undock(peer) {
-    const model = peer.pilot.active;
-    if (!model) {
-      this.send(peer, { t: "notice", text: "\u673A\u5E93\u91CC\u6CA1\u6709\u8230\u8239\uFF1A\u5148\u4E70\u4E00\u8258", kind: "warn" });
-      return;
-    }
-    const s = this.world.ships[peer.shipId];
-    if (s && s.alive) {
-      s.docked = false;
-      s.invulnerable = false;
-      s.x = STATION.x + 260;
-      s.z = STATION.z + 340;
-      s.flightMode = "stop";
-      s.throttle = 0;
-      s.heading = 0;
-      s.weaponsOn = false;
-      s.lockTarget = -1;
-      s.lockedTarget = -1;
-    } else {
-      this.materialize(peer);
-      const n = this.world.ships[peer.shipId];
-      if (n) {
-        n.docked = false;
-        n.invulnerable = false;
-        n.x = STATION.x + 260;
-        n.z = STATION.z + 340;
-      }
-    }
-    peer.pilot.docked = false;
-    peer.wrecked = false;
-    savePilot(peer.pilot);
-    peer.dirty = true;
-    this.send(peer, { t: "notice", text: "UNDOCKED \xB7 \u8230\u8239\u79BB\u5F00\u7A7A\u95F4\u7AD9", kind: "ok" });
-  }
-  buyShip(peer, id) {
-    if (!peer.pilot.docked) {
-      this.send(peer, { t: "notice", text: "\u53EA\u80FD\u5728\u7A7A\u95F4\u7AD9\u5185\u8D2D\u4E70\u8230\u8239", kind: "warn" });
-      return;
-    }
-    if (!(id in MODELS)) return;
-    const price = SHIP_PRICE(id);
-    if (peer.pilot.isk < price) {
-      this.send(peer, { t: "notice", text: `ISK \u4E0D\u8DB3\uFF1A\u9700\u8981 ${price.toLocaleString()}`, kind: "warn" });
-      return;
-    }
-    peer.pilot.isk -= price;
-    peer.pilot.ships.push(id);
-    if (!peer.pilot.active) peer.pilot.active = id;
-    savePilot(peer.pilot);
-    peer.dirty = true;
-    this.send(peer, { t: "notice", text: `\u5DF2\u8D2D\u5165 ${MODELS[id].name}`, kind: "ok" });
-  }
-  activate(peer, id) {
-    if (!peer.pilot.docked) {
-      this.send(peer, { t: "notice", text: "\u53EA\u80FD\u5728\u7A7A\u95F4\u7AD9\u5185\u6362\u8239", kind: "warn" });
-      return;
-    }
-    if (!peer.pilot.ships.includes(id)) {
-      this.send(peer, { t: "notice", text: "\u673A\u5E93\u91CC\u6CA1\u6709\u8FD9\u8258\u8239", kind: "warn" });
-      return;
-    }
-    const old = this.world.ships[peer.shipId];
-    if (old && old.alive) old.alive = false;
-    peer.pilot.active = id;
-    this.materialize(peer);
-    const s = this.world.ships[peer.shipId];
-    if (s) s.docked = true;
-    savePilot(peer.pilot);
-    peer.dirty = true;
-    this.sendPilot(peer);
-    this.send(peer, { t: "notice", text: `ACTIVE SHIP \xB7 ${MODELS[id].name}`, kind: "ok" });
-  }
-  /** 玩家舰被击毁：爆船、掉货、回站克隆，舰船从机库消失 */
-  settleWreck(peer) {
-    if (peer.wrecked) return;
-    const s = this.world.ships[peer.shipId];
-    if (!s || s.alive) return;
-    peer.wrecked = true;
-    peer.pilot.deaths++;
-    const lost = peer.pilot.active;
-    if (lost) {
-      const idx = peer.pilot.ships.indexOf(lost);
-      if (idx >= 0) peer.pilot.ships.splice(idx, 1);
-    }
-    peer.pilot.ore = 0;
-    peer.pilot.docked = true;
-    if (!peer.pilot.ships.length) peer.pilot.ships.push("AH350");
-    peer.pilot.active = peer.pilot.ships[0] ?? null;
-    savePilot(peer.pilot);
-    this.send(peer, { t: "notice", text: `SHIP LOST \xB7 \u514B\u9686\u5728\u7A7A\u95F4\u7AD9\u82CF\u9192\uFF0C${lost ? MODELS[lost].name : "\u8230\u8239"} \u5DF2\u635F\u6BC1`, kind: "warn" });
-    this.materialize(peer);
-    const n = this.world.ships[peer.shipId];
-    if (n) {
-      n.docked = true;
-      n.invulnerable = true;
-    }
-    this.sendPilot(peer);
-  }
-  step() {
-    this.world.tick(STEP2);
-    this.snapTimer += STEP2;
-    this.ratTimer += STEP2;
-    if (this.ratTimer > 25) {
-      this.ratTimer = 0;
-      const rats = this.world.ships.filter((s) => s.alive && s.team === 2).length;
-      if (rats < 3) this.spawnRat(this.world.ships.length);
-    }
-    for (const p of this.peers) {
-      const s = this.world.ships[p.shipId];
-      if (s && !s.alive) this.settleWreck(p);
-      const seen = p.seen ?? 0;
-      for (let i = seen; i < this.world.deathLog.length; i++) {
-        const e = this.world.deathLog[i];
-        if (e.v === p.shipId) continue;
-        const killer = this.world.ships[e.k];
-        if (killer && killer.team === 0 && killer.id === p.shipId) {
-          p.pilot.kills++;
-          p.pilot.isk += 15e3;
-          p.dirty = true;
-          savePilot(p.pilot);
-        }
-      }
-      p.seen = this.world.deathLog.length;
-    }
-    if (this.snapTimer >= 1 / 10) {
-      this.snapTimer = 0;
-      const snap = encode(this.world);
-      const raw = JSON.stringify({ t: "snap", ...snap });
-      for (const p of this.peers) if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
-      for (const p of this.peers) if (p.dirty && p.ws && p.ws.readyState === 1) this.sendPilot(p);
-    }
-  }
-  send(peer, msg) {
-    if (peer.ws && peer.ws.readyState === 1) peer.ws.send(JSON.stringify(msg));
-  }
-  sendSnapshot(peer) {
-    if (!peer.ws || peer.ws.readyState !== 1) return;
-    peer.ws.send(JSON.stringify({ t: "snap", ...encode(this.world) }));
-  }
-  status() {
-    return { tick: this.world.stats.tick, peers: this.peers.filter((p) => p.ws !== null).length, ships: this.world.ships.length };
-  }
-};
-
-// server/src/auth.ts
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
-var DIR2 = new URL("../data/", import.meta.url);
-var FILE2 = new URL("accounts.json", DIR2);
-var SECRET_FILE = new URL("secret", DIR2);
-var TTL = 7 * 24 * 3600 * 1e3;
-function ensureDir() {
-  if (!existsSync2(DIR2)) mkdirSync2(DIR2, { recursive: true });
-}
-function load2() {
-  ensureDir();
-  if (!existsSync2(FILE2)) return { accounts: [] };
-  try {
-    return JSON.parse(readFileSync2(FILE2, "utf8"));
   } catch {
     return { accounts: [] };
   }
 }
-function save2(db) {
+function save(db) {
   ensureDir();
-  const tmp = new URL("accounts.tmp", DIR2);
-  writeFileSync2(tmp, JSON.stringify(db, null, 2));
-  renameSync2(tmp, FILE2);
+  const tmp = new URL("accounts.tmp", DIR);
+  writeFileSync(tmp, JSON.stringify(db, null, 2));
+  renameSync(tmp, FILE);
 }
 var secret = "";
 function key() {
   if (secret) return secret;
   ensureDir();
-  if (existsSync2(SECRET_FILE)) {
-    secret = readFileSync2(SECRET_FILE, "utf8").trim();
+  if (existsSync(SECRET_FILE)) {
+    secret = readFileSync(SECRET_FILE, "utf8").trim();
   } else {
     secret = randomBytes(32).toString("hex");
-    writeFileSync2(SECRET_FILE, secret, { mode: 384 });
+    writeFileSync(SECRET_FILE, secret, { mode: 384 });
   }
   return secret;
 }
@@ -2727,15 +2216,15 @@ function verifyToken(token) {
   if (Number(exp) < Date.now()) return null;
   const expect = sign(`${id}.${exp}`);
   if (sig.length !== expect.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
-  return load2().accounts.find((a) => a.id === id) ?? null;
+  return load().accounts.find((a) => a.id === id) ?? null;
 }
 function markActive(acc) {
-  const db = load2();
+  const db = load();
   const row = db.accounts.find((a) => a.id === acc.id);
   if (!row) return;
   row.lastLogin = Date.now();
   row.battles++;
-  save2(db);
+  save(db);
 }
 var NAME_RE = /^[A-Za-z0-9_\-\u4e00-\u9fa5]{3,16}$/;
 function send(res, code, obj) {
@@ -2785,7 +2274,7 @@ async function route(req, res) {
       send(res, 400, { error: "\u5BC6\u7801\u9700 6-64 \u4F4D" });
       return true;
     }
-    const db = load2();
+    const db = load();
     const exists = db.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
     if (url === "/auth/register") {
       if (exists) {
@@ -2803,7 +2292,7 @@ async function route(req, res) {
         battles: 0
       };
       db.accounts.push(acc);
-      save2(db);
+      save(db);
       send(res, 201, publicView(acc, issueToken(acc)));
       return true;
     }
@@ -2813,7 +2302,7 @@ async function route(req, res) {
     }
     exists.lastLogin = Date.now();
     exists.battles++;
-    save2(db);
+    save(db);
     send(res, 200, publicView(exists, issueToken(exists)));
     return true;
   }
@@ -2839,23 +2328,19 @@ function handleAuth(req, res) {
 // server/src/index.ts
 var PORT = Number(process.env.PORT ?? 8787);
 var room = new Room();
-var eve = new EveRoom();
 var peers = /* @__PURE__ */ new WeakMap();
-var evePeers = /* @__PURE__ */ new WeakMap();
 var http = createServer((req, res) => {
   if (handleAuth(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, rts: room.status(), eve: eve.status(), hz: TICK_HZ }));
+    res.end(JSON.stringify({ ok: true, mode: "rts", rts: room.status(), hz: TICK_HZ }));
     return;
   }
   res.writeHead(404).end();
 });
 var wss = new WebSocketServer({ server: http });
 wss.on("connection", (ws, req) => {
-  const isEve = (req.url ?? "").startsWith("/eve");
   let peer = null;
-  let epeer = null;
   ws.on("message", (buf) => {
     let msg;
     try {
@@ -2866,23 +2351,15 @@ wss.on("connection", (ws, req) => {
     if (msg.t === "hello") {
       const acc = verifyToken(msg.auth);
       if (acc) markActive(acc);
-      if (isEve) {
-        epeer = eve.join(ws, msg.token, acc?.name);
-        evePeers.set(ws, epeer);
-      } else {
-        peer = room.join(ws, msg.token, acc?.name);
-        peers.set(ws, peer);
-      }
+      peer = room.join(ws, msg.token, acc?.name);
+      peers.set(ws, peer);
       return;
     }
-    if (epeer) eve.onMessage(epeer, msg);
-    else if (peer) room.onMessage(peer, msg);
+    if (peer) room.onMessage(peer, msg);
   });
   ws.on("close", () => {
     const p = peers.get(ws);
     if (p) room.leave(p);
-    const ep = evePeers.get(ws);
-    if (ep) eve.leave(ep);
   });
   ws.on("error", () => {
   });
@@ -2891,7 +2368,6 @@ var step = 1e3 / TICK_HZ;
 var next = performance.now();
 setInterval(() => {
   room.step();
-  eve.step();
   next += step;
   const lag = performance.now() - next;
   if (lag > step * 3) next = performance.now();

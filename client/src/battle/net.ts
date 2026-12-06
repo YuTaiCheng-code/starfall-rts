@@ -1,4 +1,4 @@
-import type { Cmd, SocialMsg, AllyInfo, TradeOffer } from '../../../shared/src/net/protocol';
+import type { Cmd, SocialMsg, AllyInfo, TradeOffer, PilotState } from '../../../shared/src/net/protocol';
 import { authToken } from '../auth';
 import type { Snap } from '../../../shared/src/net/snapshot';
 
@@ -13,6 +13,7 @@ interface WorkerMsg {
   rtt?: number;
   n?: number;
   playerId?: number;
+  shipId?: number;
   team?: number;
   token?: string;
   tick?: number;
@@ -30,6 +31,7 @@ interface WorkerMsg {
   alliances?: AllyInfo[];
   list?: TradeOffer[];
   kind?: 'ok' | 'warn';
+  p?: PilotState;
 }
 
 /**
@@ -41,6 +43,7 @@ export class NetClient {
   ping = 0;
   peers = 1;
   playerId = 0;
+  shipId = -1;
   team = 0;
   tick = 0;
   onSnap: ((snap: Snap) => void) | null = null;
@@ -49,6 +52,7 @@ export class NetClient {
   onSocial: ((me: AllyInfo | null, all: AllyInfo[]) => void) | null = null;
   onTrades: ((list: TradeOffer[]) => void) | null = null;
   onNotice: ((text: string, kind: 'ok' | 'warn') => void) | null = null;
+  onPilot: ((p: PilotState) => void) | null = null;
 
   private worker: Worker;
   private samples: number[] = [];
@@ -96,6 +100,7 @@ export class NetClient {
     } else if (m.t === 'welcome') {
       this.playerId = m.playerId ?? 0;
       this.team = m.team ?? 0;
+      this.shipId = m.shipId ?? -1;
       if (m.token) sessionStorage.setItem(TOKEN_KEY, m.token);
       this.status = 'online';
       this.onStatus?.();
@@ -114,6 +119,8 @@ export class NetClient {
       this.onTrades?.(m.list ?? []);
     } else if (m.t === 'notice') {
       this.onNotice?.(m.text ?? '', m.kind ?? 'ok');
+    } else if (m.t === 'pilot') {
+      this.onPilot?.(m.p as unknown as PilotState);
     } else if (m.t === 'snap') {
       this.tick = m.tick ?? 0;
       this.onSnap?.(m as unknown as Snap);

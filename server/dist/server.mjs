@@ -434,6 +434,18 @@ var MODELS = {
     tp: ["++ \u5BFC\u5F39\u4F24\u5BB3", "++ \u673A\u5E93\u5BB9\u91CF", "++ \u88C5\u7532\u6297\u6027"]
   }
 };
+var MODEL_ORDER = [
+  "AH350",
+  "AH360",
+  "AH370",
+  "KV091",
+  "KV095",
+  "NX770",
+  "NX780",
+  "DR500",
+  "SC880",
+  "SC890"
+];
 var STANCE = {
   standard: { speed: 1, damage: 1, range: 1, label: "\u6807\u51C6" },
   evade: { speed: 1.35, damage: 0.7, range: 0.85, label: "\u5168\u901F\u89C4\u907F" },
@@ -671,6 +683,258 @@ var DroneFleet = class {
   }
 };
 
+// shared/src/combat/capacitor.ts
+function createCapacitor(capMax, capRecharge) {
+  return { cap: capMax, capMax, capRecharge };
+}
+function rechargeRate(c) {
+  if (c.capMax <= 0) return 0;
+  const r = Math.min(1, Math.max(0, c.cap / c.capMax));
+  return 4 * c.capRecharge * (Math.sqrt(r) - r);
+}
+function recharge(c, dt) {
+  const before = c.cap;
+  c.cap = Math.min(c.capMax, c.cap + rechargeRate(c) * dt);
+  return c.cap - before;
+}
+function spend(c, amount) {
+  if (amount <= 0) return true;
+  if (c.cap < amount) return false;
+  c.cap -= amount;
+  return true;
+}
+
+// shared/src/combat/ewar.ts
+function createEwar() {
+  return { jammed: 0, webbed: 0, painted: 0 };
+}
+function tickEwar(e, dt) {
+  e.jammed = Math.max(0, e.jammed - dt);
+  e.webbed = Math.max(0, e.webbed - dt);
+  e.painted = Math.max(0, e.painted - dt);
+}
+var ECM_DURATION = 6;
+var WEB_DURATION = 5;
+var PAINT_DURATION = 8;
+function tryJam(e, rng) {
+  if (rng() > EWAR.ecmLockBreakChance) return false;
+  e.jammed = ECM_DURATION;
+  return true;
+}
+function applyWeb(e) {
+  e.webbed = WEB_DURATION;
+}
+function applyPaint(e) {
+  e.painted = PAINT_DURATION;
+}
+function speedMultiplier(e) {
+  return e.webbed > 0 ? EWAR.webSpeedFactor : 1;
+}
+function signatureMultiplier(e) {
+  return e.painted > 0 ? 1 + EWAR.targetPaintBonus : 1;
+}
+
+// shared/src/sim/ship.ts
+var Ship = class {
+  id;
+  hull;
+  profile;
+  modelId;
+  turret;
+  /** 型号上限（不走船体默认值，型号树才是唯一数值源） */
+  shieldMax;
+  armorMax;
+  structureMax;
+  /** 型号射程 / 单发 / 射击间隔 */
+  gunRange;
+  gunDamage;
+  gunCycle;
+  turretTimers;
+  x = 0;
+  z = 0;
+  vx = 0;
+  vz = 0;
+  /** 朝向（弧度），只影响观感与"是否顺航向开火" */
+  heading = 0;
+  /** 期望速度倍率（0..1），阵型/姿态会改它 */
+  throttle = 1;
+  /** 移动指令目标点（世界坐标）；hasMove 为 false 时原地不动 */
+  moveX = 0;
+  moveZ = 0;
+  hasMove = false;
+  stance = "standard";
+  shield;
+  armor;
+  structure;
+  cap;
+  ewar = createEwar();
+  targetId = -1;
+  /** 模块配装：默认按舰型给，后勤型护卫舰只带传电/传甲/传盾 */
+  team;
+  modules;
+  webTarget = -1;
+  paintTarget = -1;
+  ecmTarget = -1;
+  logiTarget = -1;
+  webTimer = 0;
+  paintTimer = 0;
+  ecmTimer = 0;
+  logiTimer = 0;
+  /** 航母补放舰载机的倒计时 */
+  droneTimer = 0;
+  /** 采矿驳船：矿舱、采集相位、目标矿带 */
+  cargo = 0;
+  minePhase = "idle";
+  fieldId = -1;
+  /** 跃迁：剩余秒数与终点（>0 时接管移动，速度 ×8） */
+  warpT = 0;
+  warpX = 0;
+  warpZ = 0;
+  variant;
+  /** 星际公约母舰：免疫一切伤害 */
+  invulnerable = false;
+  /** 最后命中者（战报与击杀播报用） */
+  lastHitBy = -1;
+  /** 最后一次被击中的模拟时刻 */
+  lastHitAt = -1e9;
+  /** EVE 化：玩家舰手动开火；NPC 仍自动开火 */
+  manual = false;
+  /** 武器组开关（F1）。手动舰只有开火且锁定完成才会射击 */
+  weaponsOn = false;
+  /** 正在锁定的目标与剩余锁定时间 */
+  lockTarget = -1;
+  lockTimer = 0;
+  /** 已完成锁定的目标；没有锁定就打不出去 */
+  lockedTarget = -1;
+  /** EVE 飞行指令：接近 / 环绕 / 保持距离 / 停船 */
+  flightMode = "stop";
+  flightAnchor = -1;
+  flightRange = 600;
+  /** 采矿激光开关（任意舰都可装采矿模块） */
+  mining = false;
+  cargoMax = 1200;
+  /** 停靠状态：停靠时不可见、无敌、不参与运动 */
+  docked = false;
+  alive = true;
+  /** 本舰累计输出（战报用） */
+  damageDealt = 0;
+  constructor(id, hull, x, z, heading = 0, variant = "combat", team = 0, model) {
+    this.id = id;
+    this.hull = hull;
+    this.profile = HULLS[hull];
+    this.modelId = model ?? (hull === "frigate" ? "AH350" : hull === "destroyer" ? "KV091" : hull === "cruiser" ? "NX770" : hull === "battlecruiser" ? "DR500" : "SC880");
+    const m = MODELS[this.modelId];
+    this.turret = TURRET[m.turret];
+    this.turretTimers = new Float64Array(m.turrets);
+    for (let i = 0; i < this.turretTimers.length; i++) this.turretTimers[i] = i * 0.35;
+    this.shieldMax = m.shield;
+    this.armorMax = m.armor;
+    this.structureMax = m.structure;
+    this.gunRange = m.range;
+    this.gunDamage = m.damage;
+    this.gunCycle = m.cycle;
+    this.shield = m.shield;
+    this.armor = m.armor;
+    this.structure = m.structure;
+    this.cap = createCapacitor(m.capacitor, m.recharge);
+    this.x = x;
+    this.z = z;
+    this.heading = heading;
+    this.variant = variant;
+    this.modules = variant === "logi" ? ["logi", "logi"] : variant === "miner" ? [] : m.modules;
+    this.team = team;
+  }
+  /** 当前信号半径（含目标标记放大） */
+  get signature() {
+    return SIGNATURE[this.hull] * signatureMultiplier(this.ewar);
+  }
+  /** 当前最高速度（含停滞缠绕削减与姿态修正） */
+  get maxSpeed() {
+    const base = MODELS[this.modelId].speed;
+    return base * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
+  }
+  /** 姿态给出的火力 / 射程乘数 */
+  get stanceDamage() {
+    return STANCE[this.stance].damage;
+  }
+  get stanceRange() {
+    return STANCE[this.stance].range;
+  }
+  get capPercent() {
+    return this.cap.capMax > 0 ? this.cap.cap / this.cap.capMax : 0;
+  }
+  /** 锁定进度：EVE 里锁定不是瞬间的，1.6 秒后才允许开火 */
+  tickLock(dt, ships) {
+    if (this.lockTarget >= 0) {
+      const t = ships[this.lockTarget];
+      if (!t || !t.alive) {
+        this.lockTarget = -1;
+        this.lockedTarget = -1;
+        this.lockTimer = 0;
+      } else {
+        this.lockTimer += dt;
+        if (this.lockTimer >= 1.6) this.lockedTarget = this.lockTarget;
+      }
+    }
+    if (this.lockedTarget >= 0 && !ships[this.lockedTarget]?.alive) this.lockedTarget = -1;
+  }
+  /** 每秒位移 + 电容回充 + 护盾回充 + EWAR 计时。武器结算在 World 里做。 */
+  step(dt, now) {
+    if (this.docked) {
+      this.vx = 0;
+      this.vz = 0;
+      recharge(this.cap, dt);
+      return;
+    }
+    if (this.warpT > 0) {
+      const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);
+      const spd2 = MODELS[this.modelId].speed * boost;
+      this.vx = Math.cos(this.heading) * spd2;
+      this.vz = Math.sin(this.heading) * spd2;
+      this.x += this.vx * dt;
+      this.z += this.vz * dt;
+      this.warpT -= dt;
+      if (this.warpT <= 0) {
+        this.warpT = 0;
+        this.hasMove = false;
+        this.throttle = 0;
+      }
+      recharge(this.cap, dt);
+      tickEwar(this.ewar, dt);
+      return;
+    }
+    const spd = this.maxSpeed;
+    this.vx = Math.cos(this.heading) * spd;
+    this.vz = Math.sin(this.heading) * spd;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    recharge(this.cap, dt);
+    tickEwar(this.ewar, dt);
+    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.shieldMax) {
+      this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * SHIELD_RECHARGE_PER_SEC * dt);
+    }
+  }
+  /** 蓝图强化（传电/装甲/火力改装）在出厂时一次性结算，运行期不再乘算 */
+  retrofit(hp, damage, cap) {
+    this.shieldMax = Math.round(this.shieldMax * hp);
+    this.armorMax = Math.round(this.armorMax * hp);
+    this.structureMax = Math.round(this.structureMax * hp);
+    this.shield = this.shieldMax;
+    this.armor = this.armorMax;
+    this.structure = this.structureMax;
+    this.cap.capMax = Math.round(this.cap.capMax * cap);
+    this.cap.cap = this.cap.capMax;
+    this.gunDamage = Math.round(this.gunDamage * damage);
+  }
+  /** 扣电开火，返回是否真的打出去了（电不够就是哑火） */
+  tryFire() {
+    return spend(this.cap, this.turret.capCost);
+  }
+  get isDead() {
+    return this.structure <= 0;
+  }
+};
+
 // shared/src/net/snapshot.ts
 var KIND_ORDER = ["interceptor", "bomber", "logi"];
 function encode(world) {
@@ -694,7 +958,16 @@ function encode(world) {
       Math.round(s.structure / s.structureMax * 100),
       Math.round(s.capPercent * 100),
       s.targetId,
-      e
+      e,
+      s.docked ? 1 : 0,
+      s.weaponsOn ? 1 : 0,
+      s.lockedTarget,
+      Math.round(s.cargo / Math.max(1, s.cargoMax) * 100),
+      s.mining ? 1 : 0,
+      ["stop", "approach", "orbit", "keep"].indexOf(s.flightMode),
+      MODEL_ORDER.indexOf(s.modelId),
+      s.team,
+      Math.min(1, s.lockTimer / 1.6)
     ]);
   }
   const drones = [];
@@ -803,57 +1076,6 @@ function issueAttack(ships, targetId) {
 }
 function applyStance(ships, stance) {
   for (const s of ships) if (s.alive) s.stance = stance;
-}
-
-// shared/src/combat/capacitor.ts
-function createCapacitor(capMax, capRecharge) {
-  return { cap: capMax, capMax, capRecharge };
-}
-function rechargeRate(c) {
-  if (c.capMax <= 0) return 0;
-  const r = Math.min(1, Math.max(0, c.cap / c.capMax));
-  return 4 * c.capRecharge * (Math.sqrt(r) - r);
-}
-function recharge(c, dt) {
-  const before = c.cap;
-  c.cap = Math.min(c.capMax, c.cap + rechargeRate(c) * dt);
-  return c.cap - before;
-}
-function spend(c, amount) {
-  if (amount <= 0) return true;
-  if (c.cap < amount) return false;
-  c.cap -= amount;
-  return true;
-}
-
-// shared/src/combat/ewar.ts
-function createEwar() {
-  return { jammed: 0, webbed: 0, painted: 0 };
-}
-function tickEwar(e, dt) {
-  e.jammed = Math.max(0, e.jammed - dt);
-  e.webbed = Math.max(0, e.webbed - dt);
-  e.painted = Math.max(0, e.painted - dt);
-}
-var ECM_DURATION = 6;
-var WEB_DURATION = 5;
-var PAINT_DURATION = 8;
-function tryJam(e, rng) {
-  if (rng() > EWAR.ecmLockBreakChance) return false;
-  e.jammed = ECM_DURATION;
-  return true;
-}
-function applyWeb(e) {
-  e.webbed = WEB_DURATION;
-}
-function applyPaint(e) {
-  e.painted = PAINT_DURATION;
-}
-function speedMultiplier(e) {
-  return e.webbed > 0 ? EWAR.webSpeedFactor : 1;
-}
-function signatureMultiplier(e) {
-  return e.painted > 0 ? 1 + EWAR.targetPaintBonus : 1;
 }
 
 // shared/src/sim/modules.ts
@@ -970,168 +1192,6 @@ function mulberry32(seed) {
   };
 }
 
-// shared/src/sim/ship.ts
-var Ship = class {
-  id;
-  hull;
-  profile;
-  modelId;
-  turret;
-  /** 型号上限（不走船体默认值，型号树才是唯一数值源） */
-  shieldMax;
-  armorMax;
-  structureMax;
-  /** 型号射程 / 单发 / 射击间隔 */
-  gunRange;
-  gunDamage;
-  gunCycle;
-  turretTimers;
-  x = 0;
-  z = 0;
-  vx = 0;
-  vz = 0;
-  /** 朝向（弧度），只影响观感与"是否顺航向开火" */
-  heading = 0;
-  /** 期望速度倍率（0..1），阵型/姿态会改它 */
-  throttle = 1;
-  /** 移动指令目标点（世界坐标）；hasMove 为 false 时原地不动 */
-  moveX = 0;
-  moveZ = 0;
-  hasMove = false;
-  stance = "standard";
-  shield;
-  armor;
-  structure;
-  cap;
-  ewar = createEwar();
-  targetId = -1;
-  /** 模块配装：默认按舰型给，后勤型护卫舰只带传电/传甲/传盾 */
-  team;
-  modules;
-  webTarget = -1;
-  paintTarget = -1;
-  ecmTarget = -1;
-  logiTarget = -1;
-  webTimer = 0;
-  paintTimer = 0;
-  ecmTimer = 0;
-  logiTimer = 0;
-  /** 航母补放舰载机的倒计时 */
-  droneTimer = 0;
-  /** 采矿驳船：矿舱、采集相位、目标矿带 */
-  cargo = 0;
-  minePhase = "idle";
-  fieldId = -1;
-  /** 跃迁：剩余秒数与终点（>0 时接管移动，速度 ×8） */
-  warpT = 0;
-  warpX = 0;
-  warpZ = 0;
-  variant;
-  /** 星际公约母舰：免疫一切伤害 */
-  invulnerable = false;
-  /** 最后命中者（战报与击杀播报用） */
-  lastHitBy = -1;
-  /** 最后一次被击中的模拟时刻 */
-  lastHitAt = -1e9;
-  alive = true;
-  /** 本舰累计输出（战报用） */
-  damageDealt = 0;
-  constructor(id, hull, x, z, heading = 0, variant = "combat", team = 0, model) {
-    this.id = id;
-    this.hull = hull;
-    this.profile = HULLS[hull];
-    this.modelId = model ?? (hull === "frigate" ? "AH350" : hull === "destroyer" ? "KV091" : hull === "cruiser" ? "NX770" : hull === "battlecruiser" ? "DR500" : "SC880");
-    const m = MODELS[this.modelId];
-    this.turret = TURRET[m.turret];
-    this.turretTimers = new Float64Array(m.turrets);
-    for (let i = 0; i < this.turretTimers.length; i++) this.turretTimers[i] = i * 0.35;
-    this.shieldMax = m.shield;
-    this.armorMax = m.armor;
-    this.structureMax = m.structure;
-    this.gunRange = m.range;
-    this.gunDamage = m.damage;
-    this.gunCycle = m.cycle;
-    this.shield = m.shield;
-    this.armor = m.armor;
-    this.structure = m.structure;
-    this.cap = createCapacitor(m.capacitor, m.recharge);
-    this.x = x;
-    this.z = z;
-    this.heading = heading;
-    this.variant = variant;
-    this.modules = variant === "logi" ? ["logi", "logi"] : variant === "miner" ? [] : m.modules;
-    this.team = team;
-  }
-  /** 当前信号半径（含目标标记放大） */
-  get signature() {
-    return SIGNATURE[this.hull] * signatureMultiplier(this.ewar);
-  }
-  /** 当前最高速度（含停滞缠绕削减与姿态修正） */
-  get maxSpeed() {
-    const base = MODELS[this.modelId].speed;
-    return base * STANCE[this.stance].speed * speedMultiplier(this.ewar) * this.throttle;
-  }
-  /** 姿态给出的火力 / 射程乘数 */
-  get stanceDamage() {
-    return STANCE[this.stance].damage;
-  }
-  get stanceRange() {
-    return STANCE[this.stance].range;
-  }
-  get capPercent() {
-    return this.cap.capMax > 0 ? this.cap.cap / this.cap.capMax : 0;
-  }
-  /** 每秒位移 + 电容回充 + 护盾回充 + EWAR 计时。武器结算在 World 里做。 */
-  step(dt, now) {
-    if (this.warpT > 0) {
-      const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);
-      const spd2 = MODELS[this.modelId].speed * boost;
-      this.vx = Math.cos(this.heading) * spd2;
-      this.vz = Math.sin(this.heading) * spd2;
-      this.x += this.vx * dt;
-      this.z += this.vz * dt;
-      this.warpT -= dt;
-      if (this.warpT <= 0) {
-        this.warpT = 0;
-        this.hasMove = false;
-        this.throttle = 0;
-      }
-      recharge(this.cap, dt);
-      tickEwar(this.ewar, dt);
-      return;
-    }
-    const spd = this.maxSpeed;
-    this.vx = Math.cos(this.heading) * spd;
-    this.vz = Math.sin(this.heading) * spd;
-    this.x += this.vx * dt;
-    this.z += this.vz * dt;
-    recharge(this.cap, dt);
-    tickEwar(this.ewar, dt);
-    if (now - this.lastHitAt > SHIELD_RECHARGE_DELAY && this.shield < this.shieldMax) {
-      this.shield = Math.min(this.shieldMax, this.shield + this.shieldMax * SHIELD_RECHARGE_PER_SEC * dt);
-    }
-  }
-  /** 蓝图强化（传电/装甲/火力改装）在出厂时一次性结算，运行期不再乘算 */
-  retrofit(hp, damage, cap) {
-    this.shieldMax = Math.round(this.shieldMax * hp);
-    this.armorMax = Math.round(this.armorMax * hp);
-    this.structureMax = Math.round(this.structureMax * hp);
-    this.shield = this.shieldMax;
-    this.armor = this.armorMax;
-    this.structure = this.structureMax;
-    this.cap.capMax = Math.round(this.cap.capMax * cap);
-    this.cap.cap = this.cap.capMax;
-    this.gunDamage = Math.round(this.gunDamage * damage);
-  }
-  /** 扣电开火，返回是否真的打出去了（电不够就是哑火） */
-  tryFire() {
-    return spend(this.cap, this.turret.capCost);
-  }
-  get isDead() {
-    return this.structure <= 0;
-  }
-};
-
 // shared/src/sim/warzone.ts
 var WARZONE = {
   /** 母站被动矿产（每队每秒） */
@@ -1232,7 +1292,9 @@ function pirateAI(world, dt) {
         best = s;
       }
     }
-    if (best && bestD < 2600 ** 2) {
+    const st = world.stations[0];
+    const safe = !!best && !!st && Math.hypot(best.x - st.x, best.z - st.z) < 900;
+    if (best && !safe && bestD < 2600 ** 2) {
       p.targetId = best.id;
       p.hasMove = true;
       p.moveX = best.x;
@@ -1521,11 +1583,13 @@ var World = class {
     this.eventCount = 0;
     for (const s of this.ships) {
       if (!s.alive) continue;
+      s.tickLock(dt, this.ships);
       this.steer(s);
       s.step(dt, this.now);
+      if (s.mining && !s.docked && s.alive) this.mineTick(s, dt);
     }
     for (const s of this.ships) {
-      if (!s.alive) continue;
+      if (!s.alive || s.docked) continue;
       tickModules(this.ships, s, dt, this.rng);
       if (s.hull === "carrier") {
         s.droneTimer -= dt;
@@ -1537,7 +1601,8 @@ var World = class {
     }
     this.stats.kills += this.drones.tick(dt, this.ships, this.now);
     for (const s of this.ships) {
-      if (!s.alive || s.targetId < 0 || s.warpT > 0) continue;
+      if (!s.alive || s.docked || s.targetId < 0 || s.warpT > 0) continue;
+      if (s.manual && (!s.weaponsOn || s.lockedTarget !== s.targetId)) continue;
       const t = this.ships[s.targetId];
       if (!t || !t.alive) {
         s.targetId = -1;
@@ -1602,8 +1667,75 @@ var World = class {
     e.quality = chance;
     this.eventCount++;
   }
-  /** 朝向移动目标点；到达后自动停船（RTS 的"到位"语义） */
+  /** 玩家采掘：任意舰带采矿模块都能从矿带抽取，进舱速度受电容/距离限制 */
+  mineTick(s, dt) {
+    if (s.cargo >= s.cargoMax) return;
+    let best = -1;
+    let bestD = Infinity;
+    for (const f2 of this.fields) {
+      if (f2.ore <= 0) continue;
+      const d = Math.hypot(s.x - f2.x, s.z - f2.z) - f2.r;
+      if (d < 180 && d < bestD) {
+        bestD = d;
+        best = f2.id;
+      }
+    }
+    if (best < 0) return;
+    const f = this.fields[best];
+    const take = Math.min(ECONOMY.mineRate * dt * 0.9, f.ore, s.cargoMax - s.cargo);
+    s.cargo += take;
+    f.ore -= take;
+  }
+  /** 朝向移动目标点；EVE 的接近/环绕/保持距离也在这里结算 */
   steer(s) {
+    if (s.docked) {
+      s.throttle = 0;
+      return;
+    }
+    if (s.flightMode !== "stop" && s.flightAnchor >= 0) {
+      const t = this.ships[s.flightAnchor];
+      if (!t || !t.alive) {
+        s.flightMode = "stop";
+        s.flightAnchor = -1;
+        s.throttle = 0;
+      } else {
+        const dx2 = t.x - s.x;
+        const dz2 = t.z - s.z;
+        const d2 = Math.max(1, Math.hypot(dx2, dz2));
+        const inbound = Math.atan2(dz2, dx2);
+        const outbound = Math.atan2(-dz2, -dx2);
+        if (s.flightMode === "approach") {
+          if (d2 > t.profile.length * 0.5 + s.profile.length * 0.5 + 40) {
+            s.heading = inbound;
+            s.throttle = 1;
+          } else {
+            s.throttle = 0;
+          }
+        } else if (s.flightMode === "orbit") {
+          if (d2 > s.flightRange + 90) {
+            s.heading = inbound;
+            s.throttle = 1;
+          } else if (d2 < s.flightRange - 90) {
+            s.heading = outbound;
+            s.throttle = 1;
+          } else {
+            s.heading = inbound + Math.PI / 2;
+            s.throttle = 0.55;
+          }
+        } else {
+          if (d2 > s.flightRange + 60) {
+            s.heading = inbound;
+            s.throttle = 1;
+          } else if (d2 < s.flightRange - 60) {
+            s.heading = outbound;
+            s.throttle = 1;
+          } else {
+            s.throttle = 0;
+          }
+        }
+        return;
+      }
+    }
     if (s.variant === "miner") return;
     if (!s.hasMove) {
       s.throttle = 0;
@@ -1922,6 +2054,7 @@ var Room = class {
     return out;
   }
   applyCmd(peer, c) {
+    if (!("ids" in c)) return;
     const ships = this.mine(peer, c.ids);
     if (!ships.length) return;
     if (c.k === "move") {
@@ -2031,40 +2164,551 @@ var Room = class {
   }
 };
 
-// server/src/auth.ts
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+// server/src/evedb.ts
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 var DIR = new URL("../data/", import.meta.url);
-var FILE = new URL("accounts.json", DIR);
-var SECRET_FILE = new URL("secret", DIR);
-var TTL = 7 * 24 * 3600 * 1e3;
-function ensureDir() {
+var FILE = new URL("pilots.json", DIR);
+function ensure() {
   if (!existsSync(DIR)) mkdirSync(DIR, { recursive: true });
 }
 function load() {
-  ensureDir();
-  if (!existsSync(FILE)) return { accounts: [] };
+  ensure();
+  if (!existsSync(FILE)) return { pilots: [] };
   try {
     return JSON.parse(readFileSync(FILE, "utf8"));
+  } catch {
+    return { pilots: [] };
+  }
+}
+function save(db) {
+  ensure();
+  const tmp = new URL("pilots.tmp", DIR);
+  writeFileSync(tmp, JSON.stringify(db, null, 2));
+  renameSync(tmp, FILE);
+}
+function pilotFor(name) {
+  const db = load();
+  const key2 = name.toLowerCase();
+  let row = db.pilots.find((p) => p.name.toLowerCase() === key2);
+  if (!row) {
+    row = { name, isk: 9e5, ore: 0, ships: ["AH350"], active: "AH350", docked: true, sec: 0, kills: 0, deaths: 0 };
+    db.pilots.push(row);
+    save(db);
+  }
+  if (!row.ships.length) row.ships = ["AH350"];
+  if (!row.active) row.active = row.ships[0] ?? null;
+  return row;
+}
+function savePilot(row) {
+  const db = load();
+  const i = db.pilots.findIndex((p) => p.name.toLowerCase() === row.name.toLowerCase());
+  if (i >= 0) db.pilots[i] = row;
+  else db.pilots.push(row);
+  save(db);
+}
+var SHIP_PRICE = (id) => MODELS[id].cost * 1e3;
+var ORE_PRICE = 6;
+
+// server/src/eve.ts
+var STEP2 = 1 / TICK_HZ;
+var STATION = { x: 0, z: 0 };
+var BELTS = [
+  { x: 1150, z: -880, r: 420, total: 6e4 },
+  { x: -1280, z: 940, r: 470, total: 8e4 }
+];
+var RAT_MODELS = ["AH350", "AH350", "AH360", "KV091", "AH370"];
+var EveRoom = class {
+  world;
+  seed = 20261206;
+  peers = [];
+  nextPeer = 1;
+  social = new Social();
+  snapTimer = 0;
+  ratTimer = 0;
+  chatAt = /* @__PURE__ */ new Map();
+  stationId = 0;
+  constructor() {
+    this.world = new World(this.seed);
+    this.world.nextPirateAt = 1e9;
+    const station = new Ship(0, "carrier", STATION.x, STATION.z, 0, "combat", 0, "SC880");
+    station.invulnerable = true;
+    station.docked = true;
+    station.throttle = 0;
+    this.world.add(station);
+    this.stationId = station.id;
+    this.world.stations[0] = { team: 0, x: STATION.x, z: STATION.z };
+    BELTS.forEach((b, i) => this.world.fields.push({ id: i, x: b.x, z: b.z, r: b.r, ore: b.total, total: b.total }));
+    for (let i = 0; i < 4; i++) this.spawnRat(i);
+  }
+  spawnRat(i) {
+    const belt = BELTS[i % 2];
+    const a = i * 2.1 % (Math.PI * 2);
+    const model = RAT_MODELS[i % RAT_MODELS.length];
+    const hull = MODELS[model].hull;
+    const s = new Ship(
+      this.world.ships.length,
+      hull,
+      belt.x + Math.cos(a) * belt.r * 0.75,
+      belt.z + Math.sin(a) * belt.r * 0.75,
+      a,
+      "combat",
+      2,
+      model
+    );
+    this.world.add(s);
+  }
+  join(ws, token, name) {
+    const callsign = name ?? `CAPSULEER-${this.nextPeer}`;
+    const pilot = pilotFor(callsign);
+    pilot.docked = true;
+    savePilot(pilot);
+    let peer = this.peers.find((p) => p.name.toLowerCase() === callsign.toLowerCase() && p.ws === null);
+    if (peer) {
+      peer.ws = ws;
+      const old = this.world.ships[peer.shipId];
+      if (old && old.alive) {
+        old.docked = true;
+        old.invulnerable = true;
+        old.x = STATION.x;
+        old.z = STATION.z;
+      }
+      peer.pilot.docked = true;
+      peer.dirty = true;
+    } else {
+      peer = { id: this.nextPeer++, name: callsign, ws, pilot, shipId: -1, wrecked: false, dirty: true };
+      this.peers.push(peer);
+      this.materialize(peer);
+    }
+    this.send(peer, {
+      t: "welcome",
+      playerId: peer.id,
+      team: 0,
+      token: `eve-${peer.id}-${Date.now().toString(36)}`,
+      seed: this.seed,
+      tick: this.world.stats.tick,
+      name: peer.name,
+      shipId: peer.shipId
+    });
+    this.sendPilot(peer);
+    this.sendSnapshot(peer);
+    for (const c of this.social.chatLog.slice(-12)) this.send(peer, { t: "chat", ch: c.ch, from: c.from, tag: c.tag, text: c.text, ts: c.ts });
+    this.send(peer, { t: "social", me: this.social.allyOf(peer.id), alliances: this.social.listAllies() });
+    return peer;
+  }
+  /** 把角色当前的活跃舰放进世界；停靠状态则在站内待命 */
+  materialize(peer) {
+    const model = peer.pilot.active;
+    if (!model) {
+      peer.shipId = -1;
+      return;
+    }
+    const hull = MODELS[model].hull;
+    const docked = peer.pilot.docked;
+    const s = new Ship(
+      this.world.ships.length,
+      hull,
+      STATION.x + (docked ? 0 : 250),
+      STATION.z + (docked ? 0 : 330),
+      0,
+      "combat",
+      0,
+      model
+    );
+    s.manual = true;
+    s.weaponsOn = false;
+    s.docked = docked;
+    s.invulnerable = docked;
+    s.cargoMax = 1200;
+    this.world.add(s);
+    peer.shipId = s.id;
+    peer.wrecked = false;
+  }
+  sendPilot(peer) {
+    const p = {
+      name: peer.pilot.name,
+      isk: Math.round(peer.pilot.isk),
+      ore: Math.round(peer.pilot.ore),
+      active: peer.pilot.active,
+      ships: peer.pilot.ships.slice(),
+      docked: peer.pilot.docked,
+      sec: peer.pilot.sec,
+      kills: peer.pilot.kills,
+      deaths: peer.pilot.deaths,
+      systemSec: 0.4,
+      home: { x: STATION.x, z: STATION.z },
+      corp: this.social.allyOf(peer.id)?.tag,
+      shipId: peer.shipId
+    };
+    this.send(peer, { t: "pilot", p });
+    peer.dirty = false;
+  }
+  leave(peer) {
+    peer.ws = null;
+    const s = this.world.ships[peer.shipId];
+    if (s && s.alive) {
+      s.docked = true;
+      s.invulnerable = true;
+    }
+  }
+  onMessage(peer, msg) {
+    if (msg.t === "ping") {
+      this.send(peer, { t: "pong", ts: msg.ts });
+      return;
+    }
+    if (msg.t === "social") {
+      this.onSocial(peer, msg);
+      return;
+    }
+    if (msg.t === "trade") {
+      this.send(peer, { t: "notice", text: "\u5E02\u573A\u5DF2\u53D6\u4EE3\u73A9\u5BB6\u6302\u5355\uFF1A\u505C\u9760\u540E\u5728 MARKET \u9875\u4EA4\u6613", kind: "warn" });
+      return;
+    }
+    if (msg.t !== "cmd") return;
+    this.applyCmd(peer, msg.c);
+    if (peer.dirty) this.sendPilot(peer);
+  }
+  onSocial(peer, msg) {
+    if (msg.t === "trade") return;
+    if (msg.a === "chat") {
+      const last = this.chatAt.get(peer.id) ?? 0;
+      if (Date.now() - last < 700) return;
+      this.chatAt.set(peer.id, Date.now());
+      const text = msg.text.trim().slice(0, 140);
+      if (!text) return;
+      const corp = this.social.allyOf(peer.id);
+      if (msg.ch === "alliance" && !corp) {
+        this.send(peer, { t: "notice", text: "\u5C1A\u672A\u52A0\u5165\u519B\u56E2", kind: "warn" });
+        return;
+      }
+      this.social.addChat(msg.ch, peer.name, text, corp?.tag);
+      const line = { t: "chat", ch: msg.ch, from: peer.name, tag: corp?.tag, text, ts: Date.now() };
+      for (const p of this.peers) {
+        if (!p.ws || p.ws.readyState !== 1) continue;
+        if (msg.ch === "alliance" && this.social.allyOf(p.id)?.id !== corp?.id) continue;
+        this.send(p, line);
+      }
+    } else if (msg.a === "allyCreate") {
+      const r = this.social.create(peer.id, msg.name, msg.tag, peer.name);
+      this.send(peer, { t: "notice", text: r.ok ? `\u519B\u56E2 [${msg.tag.toUpperCase()}] \u5DF2\u5EFA\u7ACB` : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
+      this.broadcastSocial();
+    } else if (msg.a === "allyJoin") {
+      const r = this.social.join(peer.id, msg.id, peer.name);
+      this.send(peer, { t: "notice", text: r.ok ? "\u5DF2\u52A0\u5165\u519B\u56E2" : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
+      this.broadcastSocial();
+    } else {
+      this.social.leave(peer.id);
+      this.send(peer, { t: "notice", text: "\u5DF2\u9000\u51FA\u519B\u56E2", kind: "ok" });
+      this.broadcastSocial();
+    }
+  }
+  broadcastSocial() {
+    for (const p of this.peers) {
+      if (!p.ws || p.ws.readyState !== 1) continue;
+      this.send(p, { t: "social", me: this.social.allyOf(p.id), alliances: this.social.listAllies() });
+      if (p.dirty) this.sendPilot(p);
+      else this.sendPilot(p);
+    }
+  }
+  ownShip(peer) {
+    const s = this.world.ships[peer.shipId];
+    return s && s.alive ? s : void 0;
+  }
+  applyCmd(peer, c) {
+    const s = this.ownShip(peer);
+    if (!s) {
+      if (c.k === "undock") this.undock(peer);
+      return;
+    }
+    if (c.k === "lock") {
+      const t = this.world.ships[c.target];
+      if (!t || !t.alive || t.docked || t.invulnerable || t.id === s.id) {
+        this.send(peer, { t: "notice", text: "\u76EE\u6807\u65E0\u6548", kind: "warn" });
+        return;
+      }
+      s.targetId = c.target;
+      s.lockTarget = c.target;
+      s.lockTimer = 0;
+      s.lockedTarget = -1;
+      s.weaponsOn = true;
+    } else if (c.k === "weapons") {
+      s.weaponsOn = c.on;
+    } else if (c.k === "flight") {
+      const t = this.world.ships[c.target];
+      if (c.mode !== "stop" && (!t || !t.alive)) return;
+      s.flightMode = c.mode;
+      s.flightAnchor = c.target;
+      s.flightRange = Math.max(120, Math.min(3500, c.range));
+      s.hasMove = false;
+      s.mining = false;
+    } else if (c.k === "mining") {
+      if (c.on && !this.nearBelt(s)) {
+        this.send(peer, { t: "notice", text: "\u91C7\u77FF\u6FC0\u5149\u8D85\u51FA\u5C04\u7A0B\uFF1A\u5148\u98DE\u8FD1\u9668\u77F3\u5E26", kind: "warn" });
+        return;
+      }
+      s.mining = c.on;
+      if (c.on) {
+        s.flightMode = "stop";
+        s.throttle = 0.25;
+      }
+    } else if (c.k === "dock") {
+      this.dock(peer);
+    } else if (c.k === "undock") {
+      this.undock(peer);
+    } else if (c.k === "buyShip") {
+      this.buyShip(peer, c.id);
+    } else if (c.k === "activate") {
+      this.activate(peer, c.id);
+    } else if (c.k === "sellOre") {
+      const amount = Math.max(0, Math.min(peer.pilot.ore, Math.round(c.amount)));
+      if (amount <= 0) return;
+      peer.pilot.ore -= amount;
+      peer.pilot.isk += amount * ORE_PRICE;
+      savePilot(peer.pilot);
+      peer.dirty = true;
+      this.send(peer, { t: "notice", text: `\u552E\u51FA ${amount} ORE \xB7 +${(amount * ORE_PRICE).toLocaleString()} ISK`, kind: "ok" });
+    } else if (c.k === "repair") {
+      if (!s.docked) return;
+      s.shield = s.shieldMax;
+      s.armor = s.armorMax;
+      s.structure = s.structureMax;
+      s.cap.cap = s.cap.capMax;
+    } else if (c.k === "move") {
+      if (s.docked) return;
+      const ids = c.ids.filter((id) => id === s.id);
+      if (!ids.length) return;
+      s.flightMode = "stop";
+      s.flightAnchor = -1;
+      s.moveX = c.x;
+      s.moveZ = c.z;
+      s.hasMove = true;
+      s.throttle = 1;
+      s.mining = false;
+    } else if (c.k === "attack") {
+      const t = this.world.ships[c.target];
+      if (t && t.alive && !t.docked && !t.invulnerable && t.id !== s.id) {
+        s.targetId = c.target;
+        s.lockTarget = c.target;
+        s.lockTimer = 0;
+        s.weaponsOn = true;
+      }
+    } else if (c.k === "warp") {
+      if (!s.docked) issueWarp([s], c.x, c.z);
+    }
+  }
+  nearBelt(s) {
+    for (const f of this.world.fields) {
+      if (f.ore > 0 && Math.hypot(s.x - f.x, s.z - f.z) - f.r < 260) return true;
+    }
+    return false;
+  }
+  dock(peer) {
+    const s = this.ownShip(peer);
+    if (!s) return;
+    const d = Math.hypot(s.x - STATION.x, s.z - STATION.z);
+    if (d > 320) {
+      this.send(peer, { t: "notice", text: `\u8DDD\u7A7A\u95F4\u7AD9 ${(d / 1e3).toFixed(1)}km\uFF1A\u5148\u63A5\u8FD1\u5230 300m`, kind: "warn" });
+      return;
+    }
+    s.docked = true;
+    s.invulnerable = true;
+    s.throttle = 0;
+    s.flightMode = "stop";
+    s.mining = false;
+    s.weaponsOn = false;
+    s.targetId = -1;
+    s.lockTarget = -1;
+    s.lockedTarget = -1;
+    s.x = STATION.x;
+    s.z = STATION.z;
+    s.shield = s.shieldMax;
+    s.armor = s.armorMax;
+    s.structure = s.structureMax;
+    s.cap.cap = s.cap.capMax;
+    peer.pilot.docked = true;
+    peer.pilot.ore += s.cargo;
+    s.cargo = 0;
+    savePilot(peer.pilot);
+    peer.dirty = true;
+    this.send(peer, { t: "notice", text: "DOCKED \xB7 \u8230\u8239\u5DF2\u4FEE\u590D\uFF0C\u77FF\u77F3\u8F6C\u5165\u7A7A\u95F4\u7AD9\u4ED3\u5E93", kind: "ok" });
+  }
+  undock(peer) {
+    const model = peer.pilot.active;
+    if (!model) {
+      this.send(peer, { t: "notice", text: "\u673A\u5E93\u91CC\u6CA1\u6709\u8230\u8239\uFF1A\u5148\u4E70\u4E00\u8258", kind: "warn" });
+      return;
+    }
+    const s = this.world.ships[peer.shipId];
+    if (s && s.alive) {
+      s.docked = false;
+      s.invulnerable = false;
+      s.x = STATION.x + 260;
+      s.z = STATION.z + 340;
+      s.flightMode = "stop";
+      s.throttle = 0;
+      s.heading = 0;
+      s.weaponsOn = false;
+      s.lockTarget = -1;
+      s.lockedTarget = -1;
+    } else {
+      this.materialize(peer);
+      const n = this.world.ships[peer.shipId];
+      if (n) {
+        n.docked = false;
+        n.invulnerable = false;
+        n.x = STATION.x + 260;
+        n.z = STATION.z + 340;
+      }
+    }
+    peer.pilot.docked = false;
+    peer.wrecked = false;
+    savePilot(peer.pilot);
+    peer.dirty = true;
+    this.send(peer, { t: "notice", text: "UNDOCKED \xB7 \u8230\u8239\u79BB\u5F00\u7A7A\u95F4\u7AD9", kind: "ok" });
+  }
+  buyShip(peer, id) {
+    if (!peer.pilot.docked) {
+      this.send(peer, { t: "notice", text: "\u53EA\u80FD\u5728\u7A7A\u95F4\u7AD9\u5185\u8D2D\u4E70\u8230\u8239", kind: "warn" });
+      return;
+    }
+    if (!(id in MODELS)) return;
+    const price = SHIP_PRICE(id);
+    if (peer.pilot.isk < price) {
+      this.send(peer, { t: "notice", text: `ISK \u4E0D\u8DB3\uFF1A\u9700\u8981 ${price.toLocaleString()}`, kind: "warn" });
+      return;
+    }
+    peer.pilot.isk -= price;
+    peer.pilot.ships.push(id);
+    if (!peer.pilot.active) peer.pilot.active = id;
+    savePilot(peer.pilot);
+    peer.dirty = true;
+    this.send(peer, { t: "notice", text: `\u5DF2\u8D2D\u5165 ${MODELS[id].name}`, kind: "ok" });
+  }
+  activate(peer, id) {
+    if (!peer.pilot.docked) {
+      this.send(peer, { t: "notice", text: "\u53EA\u80FD\u5728\u7A7A\u95F4\u7AD9\u5185\u6362\u8239", kind: "warn" });
+      return;
+    }
+    if (!peer.pilot.ships.includes(id)) {
+      this.send(peer, { t: "notice", text: "\u673A\u5E93\u91CC\u6CA1\u6709\u8FD9\u8258\u8239", kind: "warn" });
+      return;
+    }
+    const old = this.world.ships[peer.shipId];
+    if (old && old.alive) old.alive = false;
+    peer.pilot.active = id;
+    this.materialize(peer);
+    const s = this.world.ships[peer.shipId];
+    if (s) s.docked = true;
+    savePilot(peer.pilot);
+    peer.dirty = true;
+    this.sendPilot(peer);
+    this.send(peer, { t: "notice", text: `ACTIVE SHIP \xB7 ${MODELS[id].name}`, kind: "ok" });
+  }
+  /** 玩家舰被击毁：爆船、掉货、回站克隆，舰船从机库消失 */
+  settleWreck(peer) {
+    if (peer.wrecked) return;
+    const s = this.world.ships[peer.shipId];
+    if (!s || s.alive) return;
+    peer.wrecked = true;
+    peer.pilot.deaths++;
+    const lost = peer.pilot.active;
+    if (lost) {
+      const idx = peer.pilot.ships.indexOf(lost);
+      if (idx >= 0) peer.pilot.ships.splice(idx, 1);
+    }
+    peer.pilot.ore = 0;
+    peer.pilot.docked = true;
+    if (!peer.pilot.ships.length) peer.pilot.ships.push("AH350");
+    peer.pilot.active = peer.pilot.ships[0] ?? null;
+    savePilot(peer.pilot);
+    this.send(peer, { t: "notice", text: `SHIP LOST \xB7 \u514B\u9686\u5728\u7A7A\u95F4\u7AD9\u82CF\u9192\uFF0C${lost ? MODELS[lost].name : "\u8230\u8239"} \u5DF2\u635F\u6BC1`, kind: "warn" });
+    this.materialize(peer);
+    const n = this.world.ships[peer.shipId];
+    if (n) {
+      n.docked = true;
+      n.invulnerable = true;
+    }
+    this.sendPilot(peer);
+  }
+  step() {
+    this.world.tick(STEP2);
+    this.snapTimer += STEP2;
+    this.ratTimer += STEP2;
+    if (this.ratTimer > 25) {
+      this.ratTimer = 0;
+      const rats = this.world.ships.filter((s) => s.alive && s.team === 2).length;
+      if (rats < 3) this.spawnRat(this.world.ships.length);
+    }
+    for (const p of this.peers) {
+      const s = this.world.ships[p.shipId];
+      if (s && !s.alive) this.settleWreck(p);
+      const seen = p.seen ?? 0;
+      for (let i = seen; i < this.world.deathLog.length; i++) {
+        const e = this.world.deathLog[i];
+        if (e.v === p.shipId) continue;
+        const killer = this.world.ships[e.k];
+        if (killer && killer.team === 0 && killer.id === p.shipId) {
+          p.pilot.kills++;
+          p.pilot.isk += 15e3;
+          p.dirty = true;
+          savePilot(p.pilot);
+        }
+      }
+      p.seen = this.world.deathLog.length;
+    }
+    if (this.snapTimer >= 1 / 10) {
+      this.snapTimer = 0;
+      const snap = encode(this.world);
+      const raw = JSON.stringify({ t: "snap", ...snap });
+      for (const p of this.peers) if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
+      for (const p of this.peers) if (p.dirty && p.ws && p.ws.readyState === 1) this.sendPilot(p);
+    }
+  }
+  send(peer, msg) {
+    if (peer.ws && peer.ws.readyState === 1) peer.ws.send(JSON.stringify(msg));
+  }
+  sendSnapshot(peer) {
+    if (!peer.ws || peer.ws.readyState !== 1) return;
+    peer.ws.send(JSON.stringify({ t: "snap", ...encode(this.world) }));
+  }
+  status() {
+    return { tick: this.world.stats.tick, peers: this.peers.filter((p) => p.ws !== null).length, ships: this.world.ships.length };
+  }
+};
+
+// server/src/auth.ts
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
+var DIR2 = new URL("../data/", import.meta.url);
+var FILE2 = new URL("accounts.json", DIR2);
+var SECRET_FILE = new URL("secret", DIR2);
+var TTL = 7 * 24 * 3600 * 1e3;
+function ensureDir() {
+  if (!existsSync2(DIR2)) mkdirSync2(DIR2, { recursive: true });
+}
+function load2() {
+  ensureDir();
+  if (!existsSync2(FILE2)) return { accounts: [] };
+  try {
+    return JSON.parse(readFileSync2(FILE2, "utf8"));
   } catch {
     return { accounts: [] };
   }
 }
-function save(db) {
+function save2(db) {
   ensureDir();
-  const tmp = new URL("accounts.tmp", DIR);
-  writeFileSync(tmp, JSON.stringify(db, null, 2));
-  renameSync(tmp, FILE);
+  const tmp = new URL("accounts.tmp", DIR2);
+  writeFileSync2(tmp, JSON.stringify(db, null, 2));
+  renameSync2(tmp, FILE2);
 }
 var secret = "";
 function key() {
   if (secret) return secret;
   ensureDir();
-  if (existsSync(SECRET_FILE)) {
-    secret = readFileSync(SECRET_FILE, "utf8").trim();
+  if (existsSync2(SECRET_FILE)) {
+    secret = readFileSync2(SECRET_FILE, "utf8").trim();
   } else {
     secret = randomBytes(32).toString("hex");
-    writeFileSync(SECRET_FILE, secret, { mode: 384 });
+    writeFileSync2(SECRET_FILE, secret, { mode: 384 });
   }
   return secret;
 }
@@ -2083,15 +2727,15 @@ function verifyToken(token) {
   if (Number(exp) < Date.now()) return null;
   const expect = sign(`${id}.${exp}`);
   if (sig.length !== expect.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
-  return load().accounts.find((a) => a.id === id) ?? null;
+  return load2().accounts.find((a) => a.id === id) ?? null;
 }
 function markActive(acc) {
-  const db = load();
+  const db = load2();
   const row = db.accounts.find((a) => a.id === acc.id);
   if (!row) return;
   row.lastLogin = Date.now();
   row.battles++;
-  save(db);
+  save2(db);
 }
 var NAME_RE = /^[A-Za-z0-9_\-\u4e00-\u9fa5]{3,16}$/;
 function send(res, code, obj) {
@@ -2141,7 +2785,7 @@ async function route(req, res) {
       send(res, 400, { error: "\u5BC6\u7801\u9700 6-64 \u4F4D" });
       return true;
     }
-    const db = load();
+    const db = load2();
     const exists = db.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
     if (url === "/auth/register") {
       if (exists) {
@@ -2159,7 +2803,7 @@ async function route(req, res) {
         battles: 0
       };
       db.accounts.push(acc);
-      save(db);
+      save2(db);
       send(res, 201, publicView(acc, issueToken(acc)));
       return true;
     }
@@ -2169,7 +2813,7 @@ async function route(req, res) {
     }
     exists.lastLogin = Date.now();
     exists.battles++;
-    save(db);
+    save2(db);
     send(res, 200, publicView(exists, issueToken(exists)));
     return true;
   }
@@ -2195,19 +2839,23 @@ function handleAuth(req, res) {
 // server/src/index.ts
 var PORT = Number(process.env.PORT ?? 8787);
 var room = new Room();
+var eve = new EveRoom();
 var peers = /* @__PURE__ */ new WeakMap();
+var evePeers = /* @__PURE__ */ new WeakMap();
 var http = createServer((req, res) => {
   if (handleAuth(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, ...room.status(), hz: TICK_HZ }));
+    res.end(JSON.stringify({ ok: true, rts: room.status(), eve: eve.status(), hz: TICK_HZ }));
     return;
   }
   res.writeHead(404).end();
 });
 var wss = new WebSocketServer({ server: http });
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  const isEve = (req.url ?? "").startsWith("/eve");
   let peer = null;
+  let epeer = null;
   ws.on("message", (buf) => {
     let msg;
     try {
@@ -2218,15 +2866,23 @@ wss.on("connection", (ws) => {
     if (msg.t === "hello") {
       const acc = verifyToken(msg.auth);
       if (acc) markActive(acc);
-      peer = room.join(ws, msg.token, acc?.name);
-      peers.set(ws, peer);
+      if (isEve) {
+        epeer = eve.join(ws, msg.token, acc?.name);
+        evePeers.set(ws, epeer);
+      } else {
+        peer = room.join(ws, msg.token, acc?.name);
+        peers.set(ws, peer);
+      }
       return;
     }
-    if (peer) room.onMessage(peer, msg);
+    if (epeer) eve.onMessage(epeer, msg);
+    else if (peer) room.onMessage(peer, msg);
   });
   ws.on("close", () => {
     const p = peers.get(ws);
     if (p) room.leave(p);
+    const ep = evePeers.get(ws);
+    if (ep) eve.leave(ep);
   });
   ws.on("error", () => {
   });
@@ -2235,6 +2891,7 @@ var step = 1e3 / TICK_HZ;
 var next = performance.now();
 setInterval(() => {
   room.step();
+  eve.step();
   next += step;
   const lag = performance.now() - next;
   if (lag > step * 3) next = performance.now();

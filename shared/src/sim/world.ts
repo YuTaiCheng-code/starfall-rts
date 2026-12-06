@@ -2,7 +2,7 @@ import { TICK_HZ } from '../balance';
 import { applyDamage, createBreakdown, effectiveHp } from '../combat/damage';
 import { hitChance, transversalOf, damageQuality } from '../combat/tracking';
 import { mulberry32, type Rng } from '../rng';
-import { DRONES } from '../balance';
+import { DRONES, ECONOMY } from '../balance';
 import { Ship } from './ship';
 import { tickModules } from './modules';
 import { DroneFleet } from './drones';
@@ -89,13 +89,15 @@ export class World {
 
     for (const s of this.ships) {
       if (!s.alive) continue;
+      s.tickLock(dt, this.ships);
       this.steer(s);
       s.step(dt, this.now);
+      if (s.mining && !s.docked && s.alive) this.mineTick(s, dt);
     }
 
     // 电子战/后勤模块：挂在 step 之后、开火之前，ECM 生效可以立刻打断本 tick 的锁定
     for (const s of this.ships) {
-      if (!s.alive) continue;
+      if (!s.alive || s.docked) continue;
       tickModules(this.ships, s, dt, this.rng);
       if (s.hull === 'carrier') {
         s.droneTimer -= dt;
@@ -108,7 +110,9 @@ export class World {
     this.stats.kills += this.drones.tick(dt, this.ships, this.now);
 
     for (const s of this.ships) {
-      if (!s.alive || s.targetId < 0 || s.warpT > 0) continue;
+      if (!s.alive || s.docked || s.targetId < 0 || s.warpT > 0) continue;
+      // EVE 化：玩家舰不按 RTS 自动开火，必须武器组开启且锁定完成
+      if (s.manual && (!s.weaponsOn || s.lockedTarget !== s.targetId)) continue;
       const t = this.ships[s.targetId];
       if (!t || !t.alive) { s.targetId = -1; continue; }
 
@@ -179,8 +183,47 @@ export class World {
     this.eventCount++;
   }
 
-  /** 朝向移动目标点；到达后自动停船（RTS 的"到位"语义） */
+  /** 玩家采掘：任意舰带采矿模块都能从矿带抽取，进舱速度受电容/距离限制 */
+  private mineTick(s: Ship, dt: number): void {
+    if (s.cargo >= s.cargoMax) return;
+    let best = -1; let bestD = Infinity;
+    for (const f of this.fields) {
+      if (f.ore <= 0) continue;
+      const d = Math.hypot(s.x - f.x, s.z - f.z) - f.r;
+      if (d < 180 && d < bestD) { bestD = d; best = f.id; }
+    }
+    if (best < 0) return;
+    const f = this.fields[best]!;
+    const take = Math.min(ECONOMY.mineRate * dt * 0.9, f.ore, s.cargoMax - s.cargo);
+    s.cargo += take; f.ore -= take;
+  }
+
+  /** 朝向移动目标点；EVE 的接近/环绕/保持距离也在这里结算 */
   private steer(s: Ship): void {
+    if (s.docked) { s.throttle = 0; return; }
+    if (s.flightMode !== 'stop' && s.flightAnchor >= 0) {
+      const t = this.ships[s.flightAnchor];
+      if (!t || !t.alive) { s.flightMode = 'stop'; s.flightAnchor = -1; s.throttle = 0; }
+      else {
+        const dx = t.x - s.x; const dz = t.z - s.z;
+        const d = Math.max(1, Math.hypot(dx, dz));
+        const inbound = Math.atan2(dz, dx);
+        const outbound = Math.atan2(-dz, -dx);
+        if (s.flightMode === 'approach') {
+          if (d > t.profile.length * 0.5 + s.profile.length * 0.5 + 40) { s.heading = inbound; s.throttle = 1; }
+          else { s.throttle = 0; }
+        } else if (s.flightMode === 'orbit') {
+          if (d > s.flightRange + 90) { s.heading = inbound; s.throttle = 1; }
+          else if (d < s.flightRange - 90) { s.heading = outbound; s.throttle = 1; }
+          else { s.heading = inbound + Math.PI / 2; s.throttle = 0.55; }
+        } else {
+          if (d > s.flightRange + 60) { s.heading = inbound; s.throttle = 1; }
+          else if (d < s.flightRange - 60) { s.heading = outbound; s.throttle = 1; }
+          else { s.throttle = 0; }
+        }
+        return;
+      }
+    }
     // 采矿驳船的运动完全交给 tickMining（它自己算环绕航向），别被停船逻辑清零
     if (s.variant === 'miner') return;
     // 没有移动指令就停船 —— 否则 receiving 攻击指令后仍会沿原航向一直飘出去

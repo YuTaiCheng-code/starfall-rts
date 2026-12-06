@@ -1,6 +1,6 @@
-import { DRONES, type DroneKind } from '../balance';
+import { DRONES, MODEL_ORDER, MODELS, type DroneKind } from '../balance';
 import { Drone } from '../sim/drones';
-import type { Ship } from '../sim/ship';
+import { Ship } from '../sim/ship';
 import type { World } from '../sim/world';
 import type { ShipRec } from './protocol';
 
@@ -39,6 +39,15 @@ export function encode(world: World): Snap {
       Math.round(s.capPercent * 100),
       s.targetId,
       e,
+      s.docked ? 1 : 0,
+      s.weaponsOn ? 1 : 0,
+      s.lockedTarget,
+      Math.round((s.cargo / Math.max(1, s.cargoMax)) * 100),
+      s.mining ? 1 : 0,
+      ['stop', 'approach', 'orbit', 'keep'].indexOf(s.flightMode),
+      MODEL_ORDER.indexOf(s.modelId),
+      s.team,
+      Math.min(1, s.lockTimer / 1.6),
     ]);
   }
   const drones: number[][] = [];
@@ -73,13 +82,35 @@ export function apply(world: World, snap: Snap): void {
     s.structure = ((rec[7] as number) / 100) * s.structureMax;
     s.cap.cap = ((rec[8] as number) / 100) * s.cap.capMax;
     s.targetId = rec[9] as number;
-    s.warpT = rec[11] === 1 ? 1 : 0;
-    const cargoPct = (rec[12] as number) ?? 0;
-    s.cargo = (cargoPct / 100) * 240;
+    s.docked = rec[11] === 1;
+    s.weaponsOn = rec[12] === 1;
+    s.lockedTarget = (rec[13] as number) ?? -1;
+    const cargoPct = (rec[14] as number) ?? 0;
+    s.cargo = (cargoPct / 100) * s.cargoMax;
+    s.mining = rec[15] === 1;
+    s.flightMode = (['stop', 'approach', 'orbit', 'keep'] as const)[(rec[16] as number) ?? 0] ?? 'stop';
+    s.lockTimer = ((rec[19] as number) ?? 0) * 1.6;
+    if (s.lockedTarget >= 0 && s.lockTarget < 0) s.lockTarget = s.lockedTarget;
     const bits = rec[10] as number;
     s.ewar.webbed = bits & 1 ? 1 : 0;
     s.ewar.painted = bits & 2 ? 1 : 0;
     s.ewar.jammed = bits & 4 ? 1 : 0;
+  }
+  // 联机：客户端可能是空世界，按记录里的型号/队伍补建舰船
+  for (const rec of snap.ships) {
+    const id = rec[0] as number;
+    if (world.ships[id]) continue;
+    const model = MODEL_ORDER[(rec[17] as number) ?? 0] ?? 'AH350';
+    const hull = MODELS[model].hull;
+    const team = (rec[18] as number) ?? 0;
+    const s = new Ship(id, hull, rec[1] as number, rec[2] as number, 0, 'combat', team, model);
+    s.manual = team === 0;
+    while (world.ships.length < id) {
+      const ghost = new Ship(world.ships.length, 'frigate', 0, 0, 0, 'combat', team, 'AH350');
+      ghost.alive = false;
+      world.ships.push(ghost);
+    }
+    if (world.ships.length === id) world.ships.push(s); else world.ships[id] = s;
   }
   world.stats.tick = snap.tick;
   if (snap.ore) { world.economy.ore[0] = snap.ore[0] ?? 0; world.economy.ore[1] = snap.ore[1] ?? 1; }

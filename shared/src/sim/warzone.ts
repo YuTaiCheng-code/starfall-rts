@@ -104,7 +104,10 @@ export function pirateAI(world: World, dt: number): void {
       const bias = s.variant === 'miner' ? 0.5 : 1;
       if (d * bias < bestD) { bestD = d * bias; best = s; }
     }
-    if (best && bestD < 2600 ** 2) {
+    // 空间站 900m 内是安全区：私掠者不去蹲站，否则玩家一登录就被 NPC 堵门
+    const st = world.stations[0];
+    const safe = !!best && !!st && Math.hypot(best.x - st.x, best.z - st.z) < 900;
+    if (best && !safe && bestD < 2600 ** 2) {
       p.targetId = best.id;
       p.hasMove = true;
       p.moveX = best.x; p.moveZ = best.z; p.throttle = 1;

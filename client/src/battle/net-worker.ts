@@ -39,12 +39,12 @@ function open(): void {
     try { msg = JSON.parse(ev.data) as ServerMsg; } catch { return; }
     if (msg.t === 'welcome') {
       token = msg.token;
-      post({ t: 'welcome', playerId: msg.playerId, team: msg.team, token: msg.token, name: msg.name });
+      post({ t: 'welcome', playerId: msg.playerId, team: msg.team, token: msg.token, name: msg.name, shipId: msg.shipId });
     } else if (msg.t === 'pong') {
       post({ t: 'pong', rtt: Math.max(0, Date.now() - msg.ts) });
     } else if (msg.t === 'peers') {
       post({ t: 'peers', n: msg.n });
-    } else if (msg.t === 'chat' || msg.t === 'social' || msg.t === 'trades' || msg.t === 'notice') {
+    } else if (msg.t === 'chat' || msg.t === 'social' || msg.t === 'trades' || msg.t === 'notice' || msg.t === 'pilot') {
       post(msg);
     } else {
       post(msg);

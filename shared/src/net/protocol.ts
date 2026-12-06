@@ -1,4 +1,4 @@
-import type { Formation, ModuleKind, Stance } from '../balance';
+import type { Formation, ModuleKind, Stance, ModelId } from '../balance';
 
 /** 客户端指令：只描述"意图"，服务器负责校验和执行（权威） */
 export type Cmd =
@@ -8,7 +8,18 @@ export type Cmd =
   | { k: 'module'; ids: number[]; target: number; kind: ModuleKind }
   | { k: 'logi'; ids: number[] }
   | { k: 'mine'; ids: number[]; field: number }
-  | { k: 'warp'; ids: number[]; x: number; z: number };
+  | { k: 'warp'; ids: number[]; x: number; z: number }
+  /** EVE 化指令：锁定 / 武器组 / 飞行模式 / 采矿 / 停靠 / 市场 */
+  | { k: 'lock'; target: number }
+  | { k: 'weapons'; on: boolean }
+  | { k: 'flight'; mode: 'approach' | 'orbit' | 'keep' | 'stop'; target: number; range: number }
+  | { k: 'mining'; on: boolean }
+  | { k: 'dock' }
+  | { k: 'undock' }
+  | { k: 'activate'; id: ModelId }
+  | { k: 'buyShip'; id: ModelId }
+  | { k: 'sellOre'; amount: number }
+  | { k: 'repair' };
 
 export type SocialMsg =
   | { t: 'social'; a: 'chat'; ch: 'global' | 'alliance'; text: string }
@@ -25,11 +36,11 @@ export type ClientMsg =
   | { t: 'ping'; ts: number }
   | SocialMsg;
 
-/** 一帧里的舰船记录：[id,x,z,heading×1000,alive,盾%,甲%,构%,电%,targetId,ewarBits] */
+/** [id,x,z,heading×1000,alive,盾%,甲%,构%,电%,targetId,ewarBits,docked,weaponsOn,locked,cargo%,mining,flightMode] */
 export type ShipRec = number[];
 
 export type ServerMsg =
-  | { t: 'welcome'; playerId: number; team: number; token: string; seed: number; tick: number; name?: string }
+  | { t: 'welcome'; playerId: number; team: number; token: string; seed: number; tick: number; name?: string; shipId?: number }
   | {
       t: 'snap';
       tick: number;
@@ -46,7 +57,27 @@ export type ServerMsg =
   | { t: 'chat'; ch: 'global' | 'alliance'; from: string; tag?: string; text: string; ts: number }
   | { t: 'social'; me: AllyInfo | null; alliances: AllyInfo[] }
   | { t: 'trades'; list: TradeOffer[] }
-  | { t: 'notice'; text: string; kind: 'ok' | 'warn' };
+  | { t: 'notice'; text: string; kind: 'ok' | 'warn' }
+  | { t: 'pilot'; p: PilotState };
+
+/** EVE 化：角色档案（服务器权威，登船/停靠/钱包都在这里） */
+export interface PilotState {
+  name: string;
+  isk: number;
+  ore: number;
+  active: ModelId | null;
+  ships: ModelId[];
+  docked: boolean;
+  /** 安全等级 -10..+5 */
+  sec: number;
+  kills: number;
+  deaths: number;
+  /** 所在地安全等级（0.4 = 低安） */
+  systemSec: number;
+  home: { x: number; z: number };
+  corp?: string;
+  shipId?: number;
+}
 
 export interface AllyInfo {
   id: string;

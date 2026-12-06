@@ -76,6 +76,24 @@ export class Ship {
   lastHitBy = -1;
   /** 最后一次被击中的模拟时刻 */
   lastHitAt = -1e9;
+  /** EVE 化：玩家舰手动开火；NPC 仍自动开火 */
+  manual = false;
+  /** 武器组开关（F1）。手动舰只有开火且锁定完成才会射击 */
+  weaponsOn = false;
+  /** 正在锁定的目标与剩余锁定时间 */
+  lockTarget = -1;
+  lockTimer = 0;
+  /** 已完成锁定的目标；没有锁定就打不出去 */
+  lockedTarget = -1;
+  /** EVE 飞行指令：接近 / 环绕 / 保持距离 / 停船 */
+  flightMode: 'stop' | 'approach' | 'orbit' | 'keep' = 'stop';
+  flightAnchor = -1;
+  flightRange = 600;
+  /** 采矿激光开关（任意舰都可装采矿模块） */
+  mining = false;
+  cargoMax = 1200;
+  /** 停靠状态：停靠时不可见、无敌、不参与运动 */
+  docked = false;
   alive = true;
   /** 本舰累计输出（战报用） */
   damageDealt = 0;
@@ -135,8 +153,22 @@ export class Ship {
     return this.cap.capMax > 0 ? this.cap.cap / this.cap.capMax : 0;
   }
 
+  /** 锁定进度：EVE 里锁定不是瞬间的，1.6 秒后才允许开火 */
+  tickLock(dt: number, ships: Ship[]): void {
+    if (this.lockTarget >= 0) {
+      const t = ships[this.lockTarget];
+      if (!t || !t.alive) { this.lockTarget = -1; this.lockedTarget = -1; this.lockTimer = 0; }
+      else {
+        this.lockTimer += dt;
+        if (this.lockTimer >= 1.6) this.lockedTarget = this.lockTarget;
+      }
+    }
+    if (this.lockedTarget >= 0 && !ships[this.lockedTarget]?.alive) this.lockedTarget = -1;
+  }
+
   /** 每秒位移 + 电容回充 + 护盾回充 + EWAR 计时。武器结算在 World 里做。 */
   step(dt: number, now: number): void {
+    if (this.docked) { this.vx = 0; this.vz = 0; recharge(this.cap, dt); return; }
     if (this.warpT > 0) {
       // 跃迁：沿锁定航向以 8 倍巡航速度冲刺，最后 0.35s 减速出舱
       const boost = 8 * Math.min(1, this.warpT / 0.35 + 0.25);

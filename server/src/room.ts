@@ -196,6 +196,7 @@ export class Room {
   }
 
   private applyCmd(peer: Peer, c: Cmd): void {
+    if (!('ids' in c)) return;
     const ships = this.mine(peer, c.ids);
     if (!ships.length) return;
     if (c.k === 'move') {

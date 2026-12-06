@@ -2,6 +2,7 @@ import type { HullClass, ModelId } from '../balance';
 import { mulberry32, type Rng } from '../rng';
 import { Ship } from './ship';
 import type { World } from './world';
+import { spawnPirateFleet } from './warzone';
 
 /** 一方的编队摆位：旗舰居中，重舰在中列，护卫舰在外翼（相对 base 的偏移） */
 const LAYOUT: Array<[HullClass, number, number, ModelId]> = [
@@ -80,4 +81,16 @@ export function spawnScenario(world: World, seed = 7): void {
   });
   spawnMiners(world, 0);
   spawnMiners(world, 1);
+  // 星际公约母舰：永久无敌，站在母站旁；双方各一艘，体积/护盾由客户端视觉层放大
+  for (const st of STATIONS) {
+    const m = new Ship(world.ships.length, 'carrier',
+      st.x + (st.team === 0 ? 260 : -260), st.z + (st.team === 0 ? 120 : -120),
+      st.team === 0 ? 0 : Math.PI, 'combat', st.team, 'SC880');
+    m.invulnerable = true;
+    m.throttle = 0;
+    m.hasMove = false;
+    world.add(m);
+  }
+  // PVE 私掠者：开局两片区域各一队，之后每 90 秒补充
+  for (let i = 0; i < 2; i++) spawnPirateFleet(world, i);
 }

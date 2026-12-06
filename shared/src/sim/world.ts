@@ -6,6 +6,7 @@ import { DRONES } from '../balance';
 import { Ship } from './ship';
 import { tickModules } from './modules';
 import { DroneFleet } from './drones';
+import { tickWarzone, pirateAI, spawnBeacons, spawnPirateFleet, WARZONE, type Beacon } from './warzone';
 import { dropCargo, tickMining, type OreField, type Station, type Wreck } from './mining';
 
 /** 开火事件（预分配环形池，供客户端画弹道；不在 tick 里 new） */
@@ -52,6 +53,12 @@ export class World {
   readonly stations: Station[] = [];
   readonly wrecks: Wreck[] = [];
   readonly economy = { ore: [0, 0], mined: [0, 0] };
+  /** 无尽战区：信标 / 私掠者 / 击杀流水 */
+  readonly beacons: Beacon[] = spawnBeacons();
+  readonly deathLog: Array<{ k: number; v: number; t: number }> = [];
+  pirateTimer = 0;
+  pirateFleetSeq = 0;
+  nextPirateAt = 45;
   /** 本 tick 产生的开火事件 */
   readonly events: ShotEvent[] = Array.from({ length: EVENT_CAP }, () => ({ fromId: 0, toId: 0, hit: false, quality: 0 }));
   eventCount = 0;
@@ -72,6 +79,12 @@ export class World {
     this.now += dt;
     this.stats.tick++;
     tickMining(this, dt);
+    tickWarzone(this, dt);
+    pirateAI(this, dt);
+    if (this.now > this.nextPirateAt && this.pirateFleetSeq < WARZONE.pirateFleets + WARZONE.pirateCap) {
+      this.nextPirateAt = this.now + WARZONE.pirateInterval;
+      spawnPirateFleet(this, this.pirateFleetSeq++);
+    }
     this.eventCount = 0;
 
     for (const s of this.ships) {
@@ -132,6 +145,8 @@ export class World {
 
         const q = damageQuality(this.rng(), chance);
         const amount = s.gunDamage * q * s.stanceDamage;
+        if (t.invulnerable) { this.stats.shots++; continue; }
+        t.lastHitBy = s.id;
         applyDamage(t, amount, s.turret.damageType, this.now, this.bd);
 
         this.stats.hits++;
@@ -146,6 +161,8 @@ export class World {
           t.targetId = -1;
           dropCargo(this, t);
           this.stats.kills++;
+          if (this.deathLog.length > 40) this.deathLog.shift();
+          this.deathLog.push({ k: t.lastHitBy, v: t.id, t: this.now });
         }
       }
     }

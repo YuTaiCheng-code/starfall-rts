@@ -175,7 +175,7 @@ export class DroneFleet {
       if (!hit) continue;
 
       const dmg = d.kind === 'bomber' ? DRONES.bomber.damage : DRONES.interceptor.damage;
-      applyDamage(t, dmg, d.kind === 'bomber' ? 'explosive' : 'kinetic', now, this.bd);
+      if (!t.invulnerable) applyDamage(t, dmg, d.kind === 'bomber' ? 'explosive' : 'kinetic', now, this.bd);
       if (t.isDead && t.alive) { t.alive = false; t.targetId = -1; kills++; }
     }
     return kills;

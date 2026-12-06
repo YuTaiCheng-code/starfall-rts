@@ -70,6 +70,10 @@ export class Ship {
   warpX = 0;
   warpZ = 0;
   readonly variant: 'combat' | 'logi' | 'miner';
+  /** 星际公约母舰：免疫一切伤害 */
+  invulnerable = false;
+  /** 最后命中者（战报与击杀播报用） */
+  lastHitBy = -1;
   /** 最后一次被击中的模拟时刻 */
   lastHitAt = -1e9;
   alive = true;

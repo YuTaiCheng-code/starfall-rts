@@ -311,7 +311,7 @@ async function boot(): Promise<void> {
   starmap.setWorld(world, 0);
   starmap.onSelect = (ids) => selectIds(ids);
   starmap.onWarp = fieldOrders.warp;
-  panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud });
+  panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud, camera, rig: bscene.rig, mine: fieldOrders.mine });
   for (const s of world.ships) faction.set(s.id, s.team === 0 ? 'player' : 'enemy');
 
   for (const s of world.ships) {
@@ -379,6 +379,10 @@ async function boot(): Promise<void> {
     grantTP: (n: number) => panels?.grant(n),
     unlockAll: () => panels?.unlockAll(),
   });
+  const extra = api as unknown as Record<string, () => void>;
+  extra.mother = () => { panels?.motherCam(); hud.showMother(); };
+  extra.motherLoaded = () => { const ok = panels?.motherLoaded(); toast(ok ? 'MOTHERSHIP ASSET ONLINE' : 'MOTHERSHIP ASSET LOADING'); };
+  extra.report = () => panels?.reportForce();
   (window as unknown as { __battle: typeof api }).__battle = api;
 
   const ready = () => {

@@ -38,6 +38,7 @@ export class Hud {
   private readonly tgCV = document.getElementById('tgCV') as HTMLElement;
   private readonly tgStat = document.getElementById('tgStat') as HTMLElement;
   private readonly tgBase = document.getElementById('tgBase') as HTMLElement;
+  private readonly tgRows = document.querySelector('#tgt .rows') as HTMLElement | null;
   private readonly proj = new THREE.Vector3();
   private readonly rows = new Map<number, { name: HTMLElement; s: HTMLElement; a: HTMLElement; t: HTMLElement; v: HTMLElement }>();
   private sig = '';
@@ -177,6 +178,8 @@ export class Hud {
 
   showTarget(s: Ship | null): void {
     if (!s) { this.tgt.style.display = 'none'; this.hoverId = -1; return; }
+    this.tgt.classList.remove('mother');
+    if (this.tgRows) this.tgRows.style.display = '';
     if (this.tgt.style.display !== 'block') this.tgt.style.display = 'block';
     this.hoverId = s.id;
     const md = MODELS[s.modelId];
@@ -201,6 +204,18 @@ export class Hud {
     if (s.modules.includes('web') && s.webTarget >= 0) tags.push('WEB ACTIVE');
     if (s.modules.includes('logi') && s.logiTarget >= 0) tags.push('LOGI LINK');
     this.tgStat.textContent = tags.join(' · ');
+  }
+
+  /** 母舰：不显示血条，改用公约保护 / 无武装 / 回收 / 生产的说明块 */
+  showMother(): void {
+    this.tgt.style.display = 'block';
+    this.tgt.classList.add('mother');
+    this.hoverId = -1;
+    this.tgName.textContent = 'MOTHERSHIP · CONVENTION VESSEL';
+    this.tgClass.textContent = '星际公约母舰 · 绝对免战区 · 无武装';
+    if (this.tgRows) this.tgRows.style.display = 'none';
+    this.tgBase.textContent = '受星际公约保护：一切火力折射消散，不扣结构。\n可回收资源、生产舰船、作为采矿驳船卸货母站。';
+    this.tgStat.textContent = 'PROTECTED · UNARMED · LOGISTICS HUB · SHIPYARD';
   }
 
   /** 造船厂选型：右下角显示该型号的基础属性（不依赖场上是否已有该舰） */

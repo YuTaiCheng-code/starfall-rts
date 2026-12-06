@@ -209,6 +209,54 @@
   .pip i{display:inline-block;width:16px;height:6px;margin-left:3px;background:rgba(53,208,192,.18)}
   .pip i.on{background:var(--data)}
   .bd-lock{margin-top:10px;padding:8px 10px;border:1px solid rgba(255,77,61,.35);color:var(--danger);font-size:10.5px}
+
+  #radar{right:22px;top:236px;width:326px;padding:9px 10px;max-height:224px;display:flex;flex-direction:column;z-index:20}
+  .rd-h{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.14em;color:var(--amber);border-bottom:1px solid rgba(255,176,0,.18);padding-bottom:6px;margin-bottom:5px}
+  .rd-h i{font-style:normal;color:var(--data)}
+  #radarList{overflow-y:auto}
+  .rd{display:grid;grid-template-columns:14px 1fr 42px;gap:6px;width:100%;background:none;border:1px solid transparent;
+    color:var(--ink);font:inherit;font-size:10.5px;text-align:left;padding:4px 4px;cursor:pointer}
+  .rd:hover{border-color:rgba(255,176,0,.25);background:rgba(255,176,0,.04)}
+  .rd b{color:var(--danger);font-size:9px}.rd.hos b{color:#ff8a7a}.rd.pir b{color:#ff6a4d}
+  .rd.own b{color:var(--data)}.rd.wreck b{color:#8ea0ad}
+  .rd span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rd i{font-style:normal;color:var(--dim);font-size:9.5px;text-align:right}
+  .rd-empty{font-size:10px;color:var(--dim);letter-spacing:.08em;padding:6px 2px}
+  #contact{left:50%;top:50%;transform:translate(-50%,-50%);width:420px;padding:16px 18px;display:none;z-index:35}
+  #contact.on{display:block}
+  .ct-h{display:flex;justify-content:space-between;align-items:center;color:var(--amber);font-size:12px;letter-spacing:.16em}
+  .ct-h button{background:none;border:1px solid rgba(255,176,0,.3);color:var(--dim);cursor:pointer;font:inherit;padding:2px 7px}
+  .ct-n{margin-top:10px;font-size:14px;color:var(--ink)}
+  .ct-m{margin-top:6px;font-size:10.5px;color:var(--dim);letter-spacing:.08em}
+  .ct-a{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+  .ct-a button{background:rgba(255,176,0,.08);border:1px solid rgba(255,176,0,.45);color:var(--amber);font:inherit;
+    font-size:10px;letter-spacing:.1em;padding:7px 10px;cursor:pointer}
+  #feed{position:fixed;left:22px;top:212px;width:470px;z-index:19;pointer-events:none}
+  .fl{margin-bottom:5px;padding:4px 7px;font-size:10.5px;color:#b9c6d2;background:linear-gradient(90deg,rgba(10,14,19,.9),rgba(10,14,19,0));
+    border-left:2px solid rgba(53,208,192,.5);letter-spacing:.04em;transition:opacity .5s}
+  .fl em{font-style:normal;color:var(--danger)}.fl.big{border-left-color:var(--danger);color:#ffd9d3}
+  .fl.old{opacity:.25}
+  #report{position:fixed;left:52%;top:14%;transform:translateX(-50%);width:600px;z-index:36;display:none;
+    background:linear-gradient(180deg,rgba(26,32,40,.98),rgba(8,12,16,.99));border:1px solid rgba(255,176,0,.45);
+    clip-path:polygon(0 0,calc(100% - 20px) 0,100% 20px,100% 100%,20px 100%,0 calc(100% - 20px))}
+  #report.on{display:block}
+  .rp-h{display:flex;justify-content:space-between;align-items:flex-start;padding:15px 18px 11px;border-bottom:1px solid rgba(255,176,0,.2)}
+  .rp-h b{color:var(--amber);font-size:16px;letter-spacing:.16em}.rp-h span{margin-left:8px;color:var(--dim);font-size:11px;letter-spacing:.12em}
+  .rp-h button{background:none;border:1px solid rgba(255,176,0,.3);color:var(--dim);cursor:pointer;font:inherit;padding:3px 8px}
+  #rpBody{padding:14px 18px 16px}
+  .rp-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:rgba(255,176,0,.14);margin-bottom:12px}
+  .rp-kpi span{background:rgba(9,13,18,.92);padding:8px 10px;font-size:9.5px;color:var(--dim);letter-spacing:.1em}
+  .rp-kpi b{display:block;margin-top:4px;font-size:17px;color:var(--ink)}
+  .rp-kpi b.bad{color:var(--danger)}
+  .rp-mvp{display:flex;gap:14px;align-items:center;border:1px solid rgba(53,208,192,.25);padding:10px}
+  .rp-mvp img{width:180px;height:64px;background:rgba(7,10,15,.9);border:1px solid rgba(255,176,0,.2)}
+  .rp-mvp span{font-size:9.5px;color:var(--dim);letter-spacing:.14em}
+  .rp-mvp b{display:block;margin-top:4px;font-size:14px;color:var(--amber)}
+  .rp-mvp i{display:block;margin-top:4px;font-style:normal;font-size:10px;color:var(--data)}
+  .rp-note{margin-top:10px;font-size:9.5px;color:#5f7383;letter-spacing:.08em}
+  .tgt.mother .rows{display:none}
+  .tgt.mother{width:352px}
+  .tgt.mother .n{color:var(--data)}
 </style>
 </head>
 <body>
@@ -294,6 +342,26 @@
     <div class="bp-tp"><span>TECH POINTS</span><b id="bpTP">TP 0</b></div>
     <button id="bpX">✕</button></div>
   <div class="bp-body"><div id="bpList"></div><div id="bpDetail"></div></div>
+</div>
+
+
+<div id="radar" class="panel">
+  <div class="rd-h"><b>RADAR // CONTACTS</b><i id="rdRange">4.6K</i></div>
+  <div id="radarList"></div>
+</div>
+
+<div id="contact" class="panel">
+  <div class="ct-h"><b>CONTACT</b><button id="ctX">✕</button></div>
+  <div class="ct-n" id="ctName">—</div>
+  <div class="ct-m" id="ctMeta">—</div>
+  <div class="ct-a" id="ctActs"></div>
+</div>
+
+<div id="feed"></div>
+
+<div id="report">
+  <div class="rp-h"><div><b>COMBAT REPORT</b><span>// 战术结算</span></div><button id="rpX">✕</button></div>
+  <div id="rpBody"></div>
 </div>
 
 <div id="auth">

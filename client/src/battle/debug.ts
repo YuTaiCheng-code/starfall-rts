@@ -9,6 +9,7 @@ import { setProxyMode } from './fleet';
 import type { Perf } from './perf';
 import type { StarMap } from './starmap';
 import type { Hud } from './hud';
+import type { PlanetSystem } from './planet';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -30,6 +31,10 @@ export interface DebugDeps {
   height: number;
   perf: Perf;
   starmap: StarMap;
+  planet: () => PlanetSystem | null;
+  openPlanet: () => void;
+  planetSurface: (on: boolean) => void;
+  planetLaunch: () => void;
   net: any;
   isPlayer: (id: number) => boolean;
   autoTarget: () => void;
@@ -143,6 +148,10 @@ export function createDebug(d: DebugDeps): Record<string, any> {
       const s = d.world.ships[id];
       if (s) d.hud.showTarget(s);
     },
+    planet: () => d.planet(),
+    openPlanet: () => d.openPlanet(),
+    planetSurface: (on: boolean) => d.planetSurface(on),
+    planetLaunch: () => d.planetLaunch(),
     openDock: (id?: ModelId) => d.openDock(id),
     openBP: (id?: ModelId) => d.openBP(id),
     grantTP: (n: number) => d.grantTP(n),

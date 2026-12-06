@@ -1,4 +1,5 @@
 import type { World } from '../../../shared/src/sim/world';
+import type { PlanetMapInfo } from './planet';
 
 const EXTENT = 3100;
 
@@ -12,6 +13,8 @@ export class StarMap {
   visible = false;
   onSelect: ((ids: number[]) => void) | null = null;
   onWarp: ((x: number, z: number) => void) | null = null;
+  onPlanet: ((p: PlanetMapInfo) => void) | null = null;
+  private planet: PlanetMapInfo | null = null;
   private readonly ctx: CanvasRenderingContext2D;
   private selection: number[] = [];
   private world: World | null = null;
@@ -39,6 +42,7 @@ export class StarMap {
   }
 
   setWorld(world: World, team: number): void { this.world = world; this.team = team; }
+  setPlanet(p: PlanetMapInfo | null): void { this.planet = p; }
   setSelection(ids: number[]): void { this.selection = ids; }
 
   toggle(world: World, team: number, ids: number[]): boolean {
@@ -95,6 +99,15 @@ export class StarMap {
       return;
     }
     if (!this.drag) return;
+    // 行星是“点选”不是框选：位移小于 8px 即判定为点击
+    if (this.planet && Math.hypot(e.clientX - this.drag.x0, e.clientY - this.drag.y0) < 8) {
+      const ps = this.toScreen(this.planet.x, this.planet.z);
+      if (Math.hypot(e.clientX - ps.x, e.clientY - ps.y) < 26) {
+        this.drag = null;
+        this.onPlanet?.(this.planet);
+        return;
+      }
+    }
     const x0 = Math.min(this.drag.x0, e.clientX);
     const x1 = Math.max(this.drag.x0, e.clientX);
     const y0 = Math.min(this.drag.y0, e.clientY);
@@ -192,6 +205,26 @@ export class StarMap {
       ctx.strokeRect(p.x - 9, p.y - 9, 18, 18);
       ctx.beginPath(); ctx.moveTo(p.x - 14, p.y); ctx.lineTo(p.x + 14, p.y); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(p.x, p.y - 14); ctx.lineTo(p.x, p.y + 14); ctx.stroke();
+    }
+
+    // 中立行星 / 行星战场入口
+    if (this.planet) {
+      const p = this.toScreen(this.planet.x, this.planet.z);
+      const pct = Math.round(this.planet.territory * 100);
+      const col = pct >= 100 ? '#35d0c0' : pct > 0 ? '#ffb000' : '#9fb4c4';
+      ctx.save();
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, 46, 16, -0.35, 0, Math.PI * 2); ctx.stroke();
+      const g = ctx.createRadialGradient(p.x - 5, p.y - 6, 2, p.x, p.y, 20);
+      g.addColorStop(0, '#5d7484'); g.addColorStop(0.55, '#2c3a46'); g.addColorStop(1, '#0a141c');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, 18, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col; ctx.strokeRect(p.x - 24, p.y - 24, 48, 48);
+      ctx.fillStyle = col; ctx.font = '700 11px ui-monospace,Menlo,monospace';
+      const ly = p.y > ctx.canvas.height - 120 ? p.y - 52 : p.y - 14;
+      ctx.fillText(`PLANET ${this.planet.name}`, p.x + 28, ly);
+      ctx.fillStyle = 'rgba(200,214,224,.75)'; ctx.font = '600 10px ui-monospace,Menlo,monospace';
+      ctx.fillText(pct ? `TERRITORY ${pct}%` : 'UNCLAIMED · CLICK TO ASSAULT', p.x + 28, ly + 16);
+      ctx.restore();
     }
 
     // 残骸（掉落的矿）

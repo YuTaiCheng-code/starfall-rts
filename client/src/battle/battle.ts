@@ -17,6 +17,7 @@ import { bindInput } from './input';
 import { DroneLayer } from './droneview';
 import { BeltLayer, loadRockGeometry } from './beltview';
 import { StarMap } from './starmap';
+import { PlanetSystem } from './planet';
 import { Perf } from './perf';
 import { Ship } from '../../../shared/src/sim/ship';
 
@@ -47,6 +48,7 @@ const fx = new Fx(scene);
 const bus = new FxBus();
 const droneLayer = new DroneLayer(scene);
 let belt: BeltLayer | null = null;
+let planet: PlanetSystem | null = null;
 const starmap = new StarMap();
 const hud = new Hud();
 const world = new World(20261205);
@@ -225,7 +227,10 @@ function frame(): void {
   while (acc >= STEP) { stepSim(); acc -= STEP; }
 
   if (!paused) belt?.update(dt);
+  planet?.update(realDt);
+  if (planet?.isSurface) { requestAnimationFrame(frame); return; }
   if (starmap.visible) {
+    starmap.setPlanet(planet?.mapInfo() ?? null);
     starmap.draw(world, selected, 0);
     requestAnimationFrame(frame);
     return;
@@ -283,6 +288,7 @@ function frame(): void {
     let mining = 0;
     for (const s of world.ships) if (s.alive && s.variant === 'miner' && s.minePhase === 'mining') mining++;
     hud.updateOre(world.economy.ore[0]!, world.economy.ore[1]!, mining * 18);
+    starmap.setPlanet(planet?.mapInfo() ?? null);
     hud.updateClock((now - startedAt) / 1000);
     hud.renderSelection(selectedShips());
     if (hud.hoverId >= 0) hud.showTarget(world.ships[hud.hoverId] ?? null);
@@ -310,10 +316,15 @@ async function boot(): Promise<void> {
 
   loadProgress();
   spawnScenario(world, SCN_SEED);
-  belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate, await loadRockGeometry());
+  const rockGeo = await loadRockGeometry();
+  belt = new BeltLayer(scene, world, lib.mats.hullMetal, lib.mats.armorPlate, rockGeo);
+  planet = new PlanetSystem(world);
+  await planet.init(scene, protos, rockGeo);
   starmap.setWorld(world, 0);
+  starmap.setPlanet(planet.mapInfo());
   starmap.onSelect = (ids) => selectIds(ids);
   starmap.onWarp = fieldOrders.warp;
+  starmap.onPlanet = () => { starmap.close(); planet?.openPanel(); };
   social = createSocial(() => net, world, toast);
   panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud, camera, rig: bscene.rig, mine: fieldOrders.mine });
   for (const s of world.ships) faction.set(s.id, s.team === 0 ? 'player' : 'enemy');
@@ -379,6 +390,10 @@ async function boot(): Promise<void> {
     width: W, height: H, perf, starmap, net, isPlayer, autoTarget, stepSim,
     warp: fieldOrders.warp, setPaused: (on) => { paused = on; }, fps: () => fps,
     setNet: (v) => { net = v; },
+    planet: () => planet,
+    openPlanet: () => { starmap.close(); planet?.openPanel(); },
+    planetSurface: (on: boolean) => planet?.showSurface(on),
+    planetLaunch: () => planet?.launchPods(),
     openDock: (id?: ModelId) => panels?.openDock(id),
     openBP: (id?: ModelId) => panels?.openBP(id),
     grantTP: (n: number) => panels?.grant(n),

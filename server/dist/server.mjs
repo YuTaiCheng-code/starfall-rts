@@ -649,7 +649,7 @@ var DroneFleet = class {
       this.emit(d, t, hit);
       if (!hit) continue;
       const dmg = d.kind === "bomber" ? DRONES.bomber.damage : DRONES.interceptor.damage;
-      applyDamage(t, dmg, d.kind === "bomber" ? "explosive" : "kinetic", now, this.bd);
+      if (!t.invulnerable) applyDamage(t, dmg, d.kind === "bomber" ? "explosive" : "kinetic", now, this.bd);
       if (t.isDead && t.alive) {
         t.alive = false;
         t.targetId = -1;
@@ -1027,6 +1027,10 @@ var Ship = class {
   warpX = 0;
   warpZ = 0;
   variant;
+  /** 星际公约母舰：免疫一切伤害 */
+  invulnerable = false;
+  /** 最后命中者（战报与击杀播报用） */
+  lastHitBy = -1;
   /** 最后一次被击中的模拟时刻 */
   lastHitAt = -1e9;
   alive = true;
@@ -1128,6 +1132,116 @@ var Ship = class {
   }
 };
 
+// shared/src/sim/warzone.ts
+var WARZONE = {
+  /** 母站被动矿产（每队每秒） */
+  passiveOre: 0.55,
+  /** 占领信标需要的持续存在秒数 */
+  holdTime: 8,
+  /** 信标半径 */
+  radius: 320,
+  /** 信标增益：跃迁 / 采矿 / 雷达 */
+  warpBuff: 0.15,
+  mineBuff: 0.2,
+  radarBuff: 0.35,
+  /** 私掠者（PVE）刷新：初始每片 2 队，每 90 秒补 1 队，上限 4 队 */
+  pirateFleets: 2,
+  pirateInterval: 90,
+  pirateCap: 4
+};
+var BEACON_SITES = [
+  [-1180, 980, "warp", "\u8DC3\u8FC1\u4FE1\u6807"],
+  [0, 0, "mine", "\u91C7\u77FF\u4FE1\u6807"],
+  [1180, -980, "radar", "\u96F7\u8FBE\u4FE1\u6807"]
+];
+function spawnBeacons() {
+  return BEACON_SITES.map(([x, z], i) => ({ id: i, x, z, r: WARZONE.radius, owner: -1, progress: 0 }));
+}
+function beaconBuff(world, team, kind) {
+  const idx = BEACON_SITES.findIndex((b2) => b2[2] === kind);
+  const b = idx >= 0 ? world.beacons[idx] : void 0;
+  return b !== void 0 && b.owner === team ? 1 : 0;
+}
+function tickWarzone(world, dt) {
+  for (const team of [0, 1]) {
+    const rate = WARZONE.passiveOre * (1 + beaconBuff(world, team, "mine") * WARZONE.mineBuff);
+    world.economy.ore[team] = (world.economy.ore[team] ?? 0) + rate * dt;
+  }
+  for (const b of world.beacons) {
+    let t0 = 0;
+    let t1 = 0;
+    let t2 = 0;
+    for (const s of world.ships) {
+      if (!s.alive || s.variant !== "combat") continue;
+      if (Math.hypot(s.x - b.x, s.z - b.z) > b.r) continue;
+      if (s.team === 0) t0++;
+      else if (s.team === 1) t1++;
+      else t2++;
+    }
+    if (t2 > 0 && t0 === 0 && t1 === 0) continue;
+    if (t0 > 0 && t1 === 0) b.progress = Math.min(WARZONE.holdTime, b.progress + dt);
+    else if (t1 > 0 && t0 === 0) b.progress = Math.max(-WARZONE.holdTime, b.progress - dt);
+    else if (t0 === 0 && t1 === 0) b.progress *= 0.985;
+    if (b.progress >= WARZONE.holdTime) b.owner = 0;
+    if (b.progress <= -WARZONE.holdTime) b.owner = 1;
+    if (b.owner === 0 && b.progress < 0) b.owner = -1;
+    if (b.owner === 1 && b.progress > 0) b.owner = -1;
+  }
+}
+function spawnPirateFleet(world, n) {
+  const rng = world.rng;
+  const side = n % 2 === 0 ? 1 : -1;
+  const bx = side * (2200 + rng() * 300);
+  const bz = (rng() * 2 - 1) * 1400;
+  const out = [];
+  const hulls = [
+    ["frigate", "AH350"],
+    ["frigate", "AH360"],
+    ["destroyer", "KV091"]
+  ];
+  for (const [hull, model] of hulls) {
+    const s = new Ship(
+      world.ships.length,
+      hull,
+      bx + (rng() * 2 - 1) * 90,
+      bz + (rng() * 2 - 1) * 90,
+      side > 0 ? Math.PI : 0,
+      "combat",
+      2,
+      model
+    );
+    world.add(s);
+    out.push(s);
+  }
+  return out;
+}
+function pirateAI(world, dt) {
+  world.pirateTimer += dt;
+  if (world.pirateTimer < 3) return;
+  world.pirateTimer = 0;
+  for (const p of world.ships) {
+    if (!p.alive || p.team !== 2) continue;
+    let best = null;
+    let bestD = Infinity;
+    for (const s of world.ships) {
+      if (!s.alive || s.team === 2) continue;
+      const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2;
+      const bias = s.variant === "miner" ? 0.5 : 1;
+      if (d * bias < bestD) {
+        bestD = d * bias;
+        best = s;
+      }
+    }
+    if (best && bestD < 2600 ** 2) {
+      p.targetId = best.id;
+      p.hasMove = true;
+      p.moveX = best.x;
+      p.moveZ = best.z;
+      p.throttle = 1;
+    }
+  }
+}
+
 // shared/src/sim/scenario.ts
 var LAYOUT = [
   ["battlecruiser", 0, 0, "DR500"],
@@ -1197,6 +1311,23 @@ function spawnScenario(world, seed = 7) {
   });
   spawnMiners(world, 0);
   spawnMiners(world, 1);
+  for (const st of STATIONS) {
+    const m = new Ship(
+      world.ships.length,
+      "carrier",
+      st.x + (st.team === 0 ? 260 : -260),
+      st.z + (st.team === 0 ? 120 : -120),
+      st.team === 0 ? 0 : Math.PI,
+      "combat",
+      st.team,
+      "SC880"
+    );
+    m.invulnerable = true;
+    m.throttle = 0;
+    m.hasMove = false;
+    world.add(m);
+  }
+  for (let i = 0; i < 2; i++) spawnPirateFleet(world, i);
 }
 
 // shared/src/combat/tracking.ts
@@ -1358,6 +1489,12 @@ var World = class {
   stations = [];
   wrecks = [];
   economy = { ore: [0, 0], mined: [0, 0] };
+  /** 无尽战区：信标 / 私掠者 / 击杀流水 */
+  beacons = spawnBeacons();
+  deathLog = [];
+  pirateTimer = 0;
+  pirateFleetSeq = 0;
+  nextPirateAt = 45;
   /** 本 tick 产生的开火事件 */
   events = Array.from({ length: EVENT_CAP2 }, () => ({ fromId: 0, toId: 0, hit: false, quality: 0 }));
   eventCount = 0;
@@ -1375,6 +1512,12 @@ var World = class {
     this.now += dt;
     this.stats.tick++;
     tickMining(this, dt);
+    tickWarzone(this, dt);
+    pirateAI(this, dt);
+    if (this.now > this.nextPirateAt && this.pirateFleetSeq < WARZONE.pirateFleets + WARZONE.pirateCap) {
+      this.nextPirateAt = this.now + WARZONE.pirateInterval;
+      spawnPirateFleet(this, this.pirateFleetSeq++);
+    }
     this.eventCount = 0;
     for (const s of this.ships) {
       if (!s.alive) continue;
@@ -1426,6 +1569,11 @@ var World = class {
         if (roll > chance) continue;
         const q = damageQuality(this.rng(), chance);
         const amount = s.gunDamage * q * s.stanceDamage;
+        if (t.invulnerable) {
+          this.stats.shots++;
+          continue;
+        }
+        t.lastHitBy = s.id;
         applyDamage(t, amount, s.turret.damageType, this.now, this.bd);
         this.stats.hits++;
         this.stats.damage += this.bd.shield + this.bd.armor + this.bd.structure;
@@ -1438,6 +1586,8 @@ var World = class {
           t.targetId = -1;
           dropCargo(this, t);
           this.stats.kills++;
+          if (this.deathLog.length > 40) this.deathLog.shift();
+          this.deathLog.push({ k: t.lastHitBy, v: t.id, t: this.now });
         }
       }
     }
@@ -1487,6 +1637,92 @@ var World = class {
   }
 };
 
+// server/src/social.ts
+var Social = class {
+  alliances = /* @__PURE__ */ new Map();
+  offers = /* @__PURE__ */ new Map();
+  owners = /* @__PURE__ */ new Map();
+  chatLog = [];
+  seq = 1;
+  allyOf(peerId) {
+    for (const [id, a] of this.alliances) {
+      if (a.members.has(peerId)) return { id, name: a.name, tag: a.tag, members: [...a.members.values()] };
+    }
+    return null;
+  }
+  listAllies() {
+    return [...this.alliances.entries()].map(([id, a]) => ({ id, name: a.name, tag: a.tag, members: [...a.members.values()] }));
+  }
+  allyMembers(id) {
+    const a = this.alliances.get(id);
+    return a ? [...a.members.keys()] : [];
+  }
+  create(peerId, name, tag, who) {
+    if (this.allyOf(peerId)) return { ok: false, error: "\u4F60\u5DF2\u5728\u8054\u76DF\u5185" };
+    const clean = name.trim().slice(0, 18);
+    const t = tag.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
+    if (!clean || !t) return { ok: false, error: "\u8054\u76DF\u540D\u4E0E TAG \u5FC5\u586B\uFF08TAG 2\u20135 \u4F4D\u5B57\u6BCD\u6570\u5B57\uFF09" };
+    const id = `A${this.seq++}`;
+    this.alliances.set(id, { name: clean, tag: t, members: /* @__PURE__ */ new Map([[peerId, who]]) });
+    return { ok: true, id };
+  }
+  join(peerId, id, who) {
+    if (this.allyOf(peerId)) return { ok: false, error: "\u4F60\u5DF2\u5728\u8054\u76DF\u5185\uFF0C\u5148\u9000\u51FA" };
+    const a = this.alliances.get(id);
+    if (!a) return { ok: false, error: "\u8054\u76DF\u4E0D\u5B58\u5728" };
+    if (a.members.size >= 24) return { ok: false, error: "\u8054\u76DF\u5DF2\u6EE1\uFF0824\uFF09" };
+    a.members.set(peerId, who);
+    return { ok: true };
+  }
+  leave(peerId) {
+    const a = this.allyOf(peerId);
+    if (!a) return;
+    const rec = this.alliances.get(a.id);
+    rec.members.delete(peerId);
+    if (!rec.members.size) this.alliances.delete(a.id);
+  }
+  addChat(ch, from, text, tag) {
+    this.chatLog.push({ ch, from, tag, text: text.slice(0, 120), ts: Date.now() });
+    if (this.chatLog.length > 80) this.chatLog.shift();
+  }
+  tradeOffers() {
+    return [...this.offers.values()].sort((a, b) => b.at - a.at);
+  }
+  offer(peerId, from, team, ore) {
+    if (!Number.isFinite(ore) || ore < 10 || ore > 5e3) return { ok: false, error: "\u4EA4\u6613\u77FF\u91CF 10\u20135000" };
+    const id = `T${this.seq++}`;
+    this.offers.set(id, { id, from, team, ore: Math.round(ore), at: Date.now() });
+    this.owners.set(id, peerId);
+    return { ok: true };
+  }
+  take(id, peerId) {
+    const o = this.offers.get(id);
+    if (!o) return { ok: false, error: "\u8BA2\u5355\u5DF2\u4E0D\u5B58\u5728" };
+    if (this.owners.get(id) === peerId) return { ok: false, error: "\u4E0D\u80FD\u5403\u81EA\u5DF1\u7684\u6302\u5355" };
+    this.offers.delete(id);
+    this.owners.delete(id);
+    return { ok: true, ore: o.ore, from: o.from };
+  }
+  cancel(id, peerId) {
+    const o = this.offers.get(id);
+    if (!o || this.owners.get(id) !== peerId) return null;
+    this.offers.delete(id);
+    this.owners.delete(id);
+    return o;
+  }
+  /** 超过 10 分钟的挂单自动下架，矿退回原主 */
+  expire(now, refund) {
+    for (const [id, o] of this.offers) {
+      if (now - o.at > 6e5) {
+        const pid = this.owners.get(id) ?? -1;
+        this.offers.delete(id);
+        this.owners.delete(id);
+        refund(o, pid);
+      }
+    }
+  }
+};
+
 // server/src/room.ts
 var STEP = 1 / TICK_HZ;
 var LOBBY_GRACE = 2e4;
@@ -1497,6 +1733,9 @@ var Room = class {
   aiTimer = 0;
   tickTimer = 0;
   nextPeerId = 1;
+  social = new Social();
+  socialTimer = 0;
+  chatAt = /* @__PURE__ */ new Map();
   constructor(seed = 20261205) {
     this.seed = seed;
     this.world = new World(seed);
@@ -1561,6 +1800,11 @@ var Room = class {
     });
     this.sendSnapshot(peer);
     this.broadcastPeers();
+    this.pushSocial(peer);
+    this.send(peer, { t: "trades", list: this.social.tradeOffers() });
+    for (const c of this.social.chatLog.slice(-12)) {
+      this.send(peer, { t: "chat", ch: c.ch, from: c.from, tag: c.tag, text: c.text, ts: c.ts });
+    }
     return peer;
   }
   leave(peer) {
@@ -1574,8 +1818,100 @@ var Room = class {
       this.send(peer, { t: "pong", ts: msg.ts });
       return;
     }
+    if (msg.t === "social" || msg.t === "trade") {
+      this.onSocial(peer, msg);
+      return;
+    }
     if (msg.t !== "cmd") return;
     this.applyCmd(peer, msg.c);
+  }
+  who(peer) {
+    return peer.name ?? `PILOT-${peer.id}`;
+  }
+  /** 联盟 / 聊天 / 交易入口 */
+  onSocial(peer, msg) {
+    if (msg.t === "social") {
+      if (msg.a === "chat") {
+        const last = this.chatAt.get(peer.id) ?? 0;
+        if (Date.now() - last < 700) return;
+        this.chatAt.set(peer.id, Date.now());
+        const text = msg.text.trim().slice(0, 120);
+        if (!text) return;
+        const ally = this.social.allyOf(peer.id);
+        if (msg.ch === "alliance" && !ally) {
+          this.send(peer, { t: "notice", text: "\u672A\u52A0\u5165\u8054\u76DF", kind: "warn" });
+          return;
+        }
+        this.social.addChat(msg.ch, this.who(peer), text, ally?.tag);
+        const line = { t: "chat", ch: msg.ch, from: this.who(peer), tag: ally?.tag, text, ts: Date.now() };
+        for (const p of this.peers) {
+          if (!p.ws || p.ws.readyState !== 1) continue;
+          if (msg.ch === "alliance" && this.social.allyOf(p.id)?.id !== ally?.id) continue;
+          this.send(p, line);
+        }
+      } else if (msg.a === "allyCreate") {
+        const r = this.social.create(peer.id, msg.name, msg.tag, this.who(peer));
+        this.send(peer, { t: "notice", text: r.ok ? `\u8054\u76DF ${msg.tag.toUpperCase()} \u5DF2\u5EFA\u7ACB` : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
+        this.broadcastSocial();
+      } else if (msg.a === "allyJoin") {
+        const r = this.social.join(peer.id, msg.id, this.who(peer));
+        this.send(peer, { t: "notice", text: r.ok ? "\u5DF2\u52A0\u5165\u8054\u76DF" : r.error ?? "\u5931\u8D25", kind: r.ok ? "ok" : "warn" });
+        this.broadcastSocial();
+      } else {
+        this.social.leave(peer.id);
+        this.send(peer, { t: "notice", text: "\u5DF2\u9000\u51FA\u8054\u76DF", kind: "ok" });
+        this.broadcastSocial();
+      }
+      return;
+    }
+    if (msg.a === "offer") {
+      const ore = Math.round(msg.ore);
+      if (!Number.isFinite(ore) || ore < 10 || ore > 5e3) {
+        this.send(peer, { t: "notice", text: "\u77FF\u91CF 10\u20135000", kind: "warn" });
+        return;
+      }
+      if ((this.world.economy.ore[peer.team] ?? 0) < ore) {
+        this.send(peer, { t: "notice", text: "\u77FF\u8231\u4E0D\u8DB3", kind: "warn" });
+        return;
+      }
+      this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) - ore;
+      const r = this.social.offer(peer.id, this.who(peer), peer.team, ore);
+      if (!r.ok) {
+        this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) + ore;
+        this.send(peer, { t: "notice", text: r.error ?? "\u5931\u8D25", kind: "warn" });
+        return;
+      }
+      this.send(peer, { t: "notice", text: `\u6302\u5355 ${ore} ORE`, kind: "ok" });
+      this.broadcastTrades();
+    } else if (msg.a === "accept") {
+      const r = this.social.take(msg.id, peer.id);
+      if (!r.ok || r.ore === void 0) {
+        this.send(peer, { t: "notice", text: r.error ?? "\u5931\u8D25", kind: "warn" });
+        return;
+      }
+      this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) + r.ore;
+      this.send(peer, { t: "notice", text: `\u6536\u5230 ${r.ore} ORE\uFF08\u6765\u81EA ${r.from}\uFF09`, kind: "ok" });
+      this.broadcastTrades();
+    } else {
+      const o = this.social.cancel(msg.id, peer.id);
+      if (!o) {
+        this.send(peer, { t: "notice", text: "\u4E0D\u662F\u4F60\u7684\u6302\u5355", kind: "warn" });
+        return;
+      }
+      this.world.economy.ore[o.team] = (this.world.economy.ore[o.team] ?? 0) + o.ore;
+      this.send(peer, { t: "notice", text: "\u6302\u5355\u5DF2\u64A4\u56DE", kind: "ok" });
+      this.broadcastTrades();
+    }
+  }
+  pushSocial(peer) {
+    this.send(peer, { t: "social", me: this.social.allyOf(peer.id), alliances: this.social.listAllies() });
+  }
+  broadcastSocial() {
+    for (const p of this.peers) if (p.ws && p.ws.readyState === 1) this.pushSocial(p);
+  }
+  broadcastTrades() {
+    const raw = JSON.stringify({ t: "trades", list: this.social.tradeOffers() });
+    for (const p of this.peers) if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
   }
   mine(peer, ids) {
     const out = [];
@@ -1616,6 +1952,14 @@ var Room = class {
   /** 30Hz 权威步进；AI 每秒做一次索敌与阵位修正，2 秒补一次跃迁式推进 */
   step() {
     this.world.tick(STEP);
+    this.socialTimer += STEP;
+    if (this.socialTimer > 2) {
+      this.socialTimer = 0;
+      this.social.expire(Date.now(), (o) => {
+        this.world.economy.ore[o.team] = (this.world.economy.ore[o.team] ?? 0) + o.ore;
+        this.broadcastTrades();
+      });
+    }
     this.tickTimer += STEP;
     if (this.tickTimer >= 1 / 10) {
       this.tickTimer = 0;

@@ -257,6 +257,36 @@
   .tgt.mother .rows{display:none}
   .tgt.mother{width:352px}
   .tgt.mother .n{color:var(--data)}
+
+  #social{position:fixed;left:22px;top:404px;width:492px;z-index:21;background:linear-gradient(180deg,rgba(14,19,25,.97),rgba(7,10,14,.98));
+    border:1px solid rgba(255,176,0,.28);display:none;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%)}
+  #social.on{display:block}
+  .so-h{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid rgba(255,176,0,.18)}
+  .so-h b{color:var(--amber);font-size:10.5px;letter-spacing:.16em;white-space:nowrap}
+  .so-tabs{display:flex;gap:3px;flex:1}
+  .so-tabs button{background:none;border:1px solid rgba(255,176,0,.2);color:var(--dim);font:inherit;font-size:9px;letter-spacing:.1em;padding:4px 7px;cursor:pointer}
+  .so-tabs button.on{color:var(--amber);border-color:rgba(255,176,0,.6);background:rgba(255,176,0,.08)}
+  #soX{background:none;border:1px solid rgba(255,176,0,.3);color:var(--dim);font:inherit;font-size:10px;padding:2px 7px;cursor:pointer}
+  .so-p{padding:9px 10px;height:296px;display:none;flex-direction:column}
+  .so-p.on{display:flex}
+  #soLog{flex:1;overflow-y:auto;font-size:10.5px;line-height:1.55;color:#b9c6d2}
+  #soLog .ln{margin-bottom:3px}
+  #soLog .tag{color:var(--amber);margin-right:4px}
+  #soLog .who{color:var(--data)}
+  .so-in{display:flex;gap:5px;margin-top:7px}
+  .so-in input,.so-in select{background:rgba(0,0,0,.45);border:1px solid rgba(255,176,0,.25);color:var(--ink);font:inherit;font-size:10px;padding:6px 7px;min-width:0}
+  #soText{flex:1}
+  .so-in button{background:rgba(255,176,0,.1);border:1px solid rgba(255,176,0,.5);color:var(--amber);font:inherit;font-size:9px;letter-spacing:.1em;padding:6px 9px;cursor:pointer;white-space:nowrap}
+  .so-mine{padding:6px 8px;border:1px solid rgba(53,208,192,.28);color:var(--data);font-size:10.5px;letter-spacing:.06em;margin-bottom:6px}
+  #soList{flex:1;overflow-y:auto;font-size:10.5px}
+  .al{display:flex;justify-content:space-between;align-items:center;border:1px solid rgba(255,176,0,.14);padding:6px 8px;margin-bottom:4px}
+  .al b{color:var(--amber);font-size:11px}.al span{color:var(--dim);font-size:9.5px}
+  .al button{background:none;border:1px solid rgba(53,208,192,.4);color:var(--data);font:inherit;font-size:9px;padding:3px 7px;cursor:pointer}
+  #soOffers{flex:1;overflow-y:auto;font-size:10.5px}
+  .of{display:grid;grid-template-columns:1fr 62px 58px;align-items:center;gap:6px;border:1px solid rgba(255,176,0,.14);padding:6px 8px;margin-bottom:4px}
+  .of span{color:var(--ink)}.of i{font-style:normal;color:var(--data);font-size:10px}
+  .of button{background:rgba(53,208,192,.08);border:1px solid rgba(53,208,192,.45);color:var(--data);font:inherit;font-size:9px;padding:3px 6px;cursor:pointer}
+  .so-empty{color:var(--dim);font-size:10px;padding:6px 2px;letter-spacing:.06em}
 </style>
 </head>
 <body>
@@ -362,6 +392,31 @@
 <div id="report">
   <div class="rp-h"><div><b>COMBAT REPORT</b><span>// 战术结算</span></div><button id="rpX">✕</button></div>
   <div id="rpBody"></div>
+</div>
+
+
+<div id="social">
+  <div class="so-h">
+    <b>SOCIAL // 舰队网络</b>
+    <div class="so-tabs"><button data-s="chat" class="on">CHAT</button><button data-s="ally">ALLIANCE</button><button data-s="trade">TRADE</button></div>
+    <button id="soX">✕</button>
+  </div>
+  <div id="soChat" class="so-p on">
+    <div id="soLog"></div>
+    <div class="so-in"><select id="soCh"><option value="global">GLOBAL</option><option value="alliance">ALLIANCE</option></select>
+      <input id="soText" maxlength="120" placeholder="发送消息…"><button id="soSend">SEND</button></div>
+  </div>
+  <div id="soAlly" class="so-p">
+    <div id="soMine" class="so-mine">未加入联盟</div>
+    <div id="soList"></div>
+    <div class="so-in"><input id="soName" maxlength="18" placeholder="联盟名"><input id="soTag" maxlength="5" placeholder="TAG">
+      <button id="soCreate">CREATE</button><button id="soLeave">LEAVE</button></div>
+  </div>
+  <div id="soTrade" class="so-p">
+    <div id="soOre" class="so-mine">ORE 0</div>
+    <div id="soOffers"></div>
+    <div class="so-in"><input id="soAmount" type="number" min="10" max="5000" value="200"><button id="soOffer">挂单 / OFFER</button></div>
+  </div>
 </div>
 
 <div id="auth">

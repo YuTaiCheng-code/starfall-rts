@@ -1,0 +1,15 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const chrome=spawn('chromium',['--headless=new','--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader','--remote-debugging-port=9482','--window-size=1000,700','about:blank'],{stdio:'ignore'});
+await sleep(1500);
+const br=await puppeteer.connect({browserURL:'http://127.0.0.1:9482',protocolTimeout:300000});
+const p=await br.newPage();
+p.on('pageerror',e=>console.log('[err]',e.message));
+await p.goto('http://127.0.0.1:8100/battle.html?net',{waitUntil:'load',timeout:120000});
+await p.waitForSelector('#auth.on',{timeout:20000}).catch(()=>{});
+await p.evaluate(()=>document.getElementById('auGuest')?.click());
+await p.waitForFunction('window.__ready===true',{timeout:120000});
+await sleep(12000);
+console.log(await p.evaluate(()=>{const b=window.__battle;return {net:b.netState(),ships:b.world.ships.length,alive:b.world.ships.filter(s=>s.alive).length,team0:b.world.ships.filter(s=>s.team===0).length,ore:b.world.economy.ore,tick:b.world.stats.tick,now:b.world.now,peers:document.getElementById('netLine')?.textContent};}));
+await br.close();chrome.kill('SIGKILL');process.exit(0);

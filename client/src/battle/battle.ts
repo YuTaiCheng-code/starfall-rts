@@ -4,6 +4,7 @@ import { createFieldOrders } from './fieldorder';
 import { gate, signOut } from '../auth';
 import { loadProgress } from '../progression';
 import { createPanels } from './panels';
+import { createSocial } from './social';
 import type { Formation, Stance, HullClass, ModelId } from '../../../shared/src/balance';
 import { createDebug } from './debug';
 import { createMaterials } from '../showcase/materials';
@@ -65,6 +66,7 @@ let fallbackShown = false;
 let lockedLod: 0 | 1 | 2 | null = null;
 let protos: Record<HullClass, HullProto> | null = null;
 let panels: ReturnType<typeof createPanels> | null = null;
+let social: ReturnType<typeof createSocial> | null = null;
 const NET = new URLSearchParams(location.search).has('net');
 let net: NetClient | null = NET ? new NetClient(`ws://${location.hostname}:8787`) : null;
 const SCN_SEED = 20261205;
@@ -264,6 +266,7 @@ function frame(): void {
   else bscene.stage.composer.render();
   hud.syncBars(views, world, camera, selected, W, H);
   if (panels) panels.update(realDt);
+  social?.update();
 
   hudTimer += dt;
   frames++; fpsT += realDt;
@@ -311,6 +314,7 @@ async function boot(): Promise<void> {
   starmap.setWorld(world, 0);
   starmap.onSelect = (ids) => selectIds(ids);
   starmap.onWarp = fieldOrders.warp;
+  social = createSocial(() => net, world, toast);
   panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud, camera, rig: bscene.rig, mine: fieldOrders.mine });
   for (const s of world.ships) faction.set(s.id, s.team === 0 ? 'player' : 'enemy');
 
@@ -359,6 +363,7 @@ async function boot(): Promise<void> {
   } else {
     net.onSnap = applyRemote;
     net.onStatus = updateNetLine;
+    social?.rebind();
     net.connect();
   }
   bscene.rig.target.set(0, 0, 0);
@@ -379,10 +384,12 @@ async function boot(): Promise<void> {
     grantTP: (n: number) => panels?.grant(n),
     unlockAll: () => panels?.unlockAll(),
   });
-  const extra = api as unknown as Record<string, () => void>;
+  const extra = api as unknown as Record<string, unknown>;
   extra.mother = () => { panels?.motherCam(); hud.showMother(); };
   extra.motherLoaded = () => { const ok = panels?.motherLoaded(); toast(ok ? 'MOTHERSHIP ASSET ONLINE' : 'MOTHERSHIP ASSET LOADING'); };
   extra.report = () => panels?.reportForce();
+  extra.social = (m: unknown) => net?.social(m as never);
+  extra.openSocial = () => social?.toggle(true);
   (window as unknown as { __battle: typeof api }).__battle = api;
 
   const ready = () => {

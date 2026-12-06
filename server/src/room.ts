@@ -1,12 +1,13 @@
 import type { WebSocket } from 'ws';
 import { TICK_HZ } from '../../shared/src/balance';
-import type { Cmd, ClientMsg, ServerMsg } from '../../shared/src/net/protocol';
+import type { Cmd, ClientMsg, ServerMsg, SocialMsg } from '../../shared/src/net/protocol';
 import { encode } from '../../shared/src/net/snapshot';
 import { issueMove, issueAttack, applyStance, issueWarp } from '../../shared/src/sim/orders';
 import { issueModule, autoLogi } from '../../shared/src/sim/modules';
 import { spawnScenario } from '../../shared/src/sim/scenario';
 import type { Ship } from '../../shared/src/sim/ship';
 import { World } from '../../shared/src/sim/world';
+import { Social } from './social';
 
 interface Peer {
   id: number;
@@ -29,6 +30,9 @@ export class Room {
   private aiTimer = 0;
   private tickTimer = 0;
   private nextPeerId = 1;
+  private social = new Social();
+  private socialTimer = 0;
+  private chatAt = new Map<number, number>();
 
   constructor(seed = 20261205) {
     this.seed = seed;
@@ -87,6 +91,11 @@ export class Room {
     });
     this.sendSnapshot(peer);
     this.broadcastPeers();
+    this.pushSocial(peer);
+    this.send(peer, { t: 'trades', list: this.social.tradeOffers() });
+    for (const c of this.social.chatLog.slice(-12)) {
+      this.send(peer, { t: 'chat', ch: c.ch, from: c.from, tag: c.tag, text: c.text, ts: c.ts });
+    }
     return peer;
   }
 
@@ -99,8 +108,82 @@ export class Room {
   /** 客户端消息入口：所有指令都要先过"这是不是你的船"这一关 */
   onMessage(peer: Peer, msg: ClientMsg): void {
     if (msg.t === 'ping') { this.send(peer, { t: 'pong', ts: msg.ts }); return; }
+    if (msg.t === 'social' || msg.t === 'trade') { this.onSocial(peer, msg); return; }
     if (msg.t !== 'cmd') return;
     this.applyCmd(peer, msg.c);
+  }
+
+  private who(peer: Peer): string { return peer.name ?? `PILOT-${peer.id}`; }
+
+  /** 联盟 / 聊天 / 交易入口 */
+  private onSocial(peer: Peer, msg: SocialMsg): void {
+    if (msg.t === 'social') {
+      if (msg.a === 'chat') {
+        const last = this.chatAt.get(peer.id) ?? 0;
+        if (Date.now() - last < 700) return;
+        this.chatAt.set(peer.id, Date.now());
+        const text = msg.text.trim().slice(0, 120);
+        if (!text) return;
+        const ally = this.social.allyOf(peer.id);
+        if (msg.ch === 'alliance' && !ally) { this.send(peer, { t: 'notice', text: '未加入联盟', kind: 'warn' }); return; }
+        this.social.addChat(msg.ch, this.who(peer), text, ally?.tag);
+        const line: ServerMsg = { t: 'chat', ch: msg.ch, from: this.who(peer), tag: ally?.tag, text, ts: Date.now() };
+        for (const p of this.peers) {
+          if (!p.ws || p.ws.readyState !== 1) continue;
+          if (msg.ch === 'alliance' && this.social.allyOf(p.id)?.id !== ally?.id) continue;
+          this.send(p, line);
+        }
+      } else if (msg.a === 'allyCreate') {
+        const r = this.social.create(peer.id, msg.name, msg.tag, this.who(peer));
+        this.send(peer, { t: 'notice', text: r.ok ? `联盟 ${msg.tag.toUpperCase()} 已建立` : r.error ?? '失败', kind: r.ok ? 'ok' : 'warn' });
+        this.broadcastSocial();
+      } else if (msg.a === 'allyJoin') {
+        const r = this.social.join(peer.id, msg.id, this.who(peer));
+        this.send(peer, { t: 'notice', text: r.ok ? '已加入联盟' : r.error ?? '失败', kind: r.ok ? 'ok' : 'warn' });
+        this.broadcastSocial();
+      } else {
+        this.social.leave(peer.id);
+        this.send(peer, { t: 'notice', text: '已退出联盟', kind: 'ok' });
+        this.broadcastSocial();
+      }
+      return;
+    }
+    // trade
+    if (msg.a === 'offer') {
+      const ore = Math.round(msg.ore);
+      if (!Number.isFinite(ore) || ore < 10 || ore > 5000) { this.send(peer, { t: 'notice', text: '矿量 10–5000', kind: 'warn' }); return; }
+      if ((this.world.economy.ore[peer.team] ?? 0) < ore) { this.send(peer, { t: 'notice', text: '矿舱不足', kind: 'warn' }); return; }
+      this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) - ore;
+      const r = this.social.offer(peer.id, this.who(peer), peer.team, ore);
+      if (!r.ok) { this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) + ore; this.send(peer, { t: 'notice', text: r.error ?? '失败', kind: 'warn' }); return; }
+      this.send(peer, { t: 'notice', text: `挂单 ${ore} ORE`, kind: 'ok' });
+      this.broadcastTrades();
+    } else if (msg.a === 'accept') {
+      const r = this.social.take(msg.id, peer.id);
+      if (!r.ok || r.ore === undefined) { this.send(peer, { t: 'notice', text: r.error ?? '失败', kind: 'warn' }); return; }
+      this.world.economy.ore[peer.team] = (this.world.economy.ore[peer.team] ?? 0) + r.ore;
+      this.send(peer, { t: 'notice', text: `收到 ${r.ore} ORE（来自 ${r.from}）`, kind: 'ok' });
+      this.broadcastTrades();
+    } else {
+      const o = this.social.cancel(msg.id, peer.id);
+      if (!o) { this.send(peer, { t: 'notice', text: '不是你的挂单', kind: 'warn' }); return; }
+      this.world.economy.ore[o.team] = (this.world.economy.ore[o.team] ?? 0) + o.ore;
+      this.send(peer, { t: 'notice', text: '挂单已撤回', kind: 'ok' });
+      this.broadcastTrades();
+    }
+  }
+
+  private pushSocial(peer: Peer): void {
+    this.send(peer, { t: 'social', me: this.social.allyOf(peer.id), alliances: this.social.listAllies() });
+  }
+
+  private broadcastSocial(): void {
+    for (const p of this.peers) if (p.ws && p.ws.readyState === 1) this.pushSocial(p);
+  }
+
+  private broadcastTrades(): void {
+    const raw = JSON.stringify({ t: 'trades', list: this.social.tradeOffers() } satisfies ServerMsg);
+    for (const p of this.peers) if (p.ws && p.ws.readyState === 1) p.ws.send(raw);
   }
 
   private mine(peer: Peer, ids: number[]): Ship[] {
@@ -142,6 +225,14 @@ export class Room {
   /** 30Hz 权威步进；AI 每秒做一次索敌与阵位修正，2 秒补一次跃迁式推进 */
   step(): void {
     this.world.tick(STEP);
+    this.socialTimer += STEP;
+    if (this.socialTimer > 2) {
+      this.socialTimer = 0;
+      this.social.expire(Date.now(), (o) => {
+        this.world.economy.ore[o.team] = (this.world.economy.ore[o.team] ?? 0) + o.ore;
+        this.broadcastTrades();
+      });
+    }
     this.tickTimer += STEP;
     if (this.tickTimer >= 1 / 10) { this.tickTimer = 0; this.broadcastSnapshot(); }
     this.aiTimer += STEP;

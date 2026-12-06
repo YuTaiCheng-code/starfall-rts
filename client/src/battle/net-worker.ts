@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import type { Cmd, ClientMsg, ServerMsg } from '../../../shared/src/net/protocol';
+import type { Cmd, ClientMsg, ServerMsg, SocialMsg } from '../../../shared/src/net/protocol';
 
 /**
  * 网络 Worker：WebSocket + 心跳 + 重连全部放在主线程之外。
@@ -7,7 +7,8 @@ import type { Cmd, ClientMsg, ServerMsg } from '../../../shared/src/net/protocol
  */
 type ToWorker =
   | { t: 'connect'; url: string; token?: string; auth?: string }
-  | { t: 'cmd'; c: Cmd };
+  | { t: 'cmd'; c: Cmd }
+  | { t: 'social'; m: SocialMsg };
 
 let ws: WebSocket | null = null;
 let url = '';
@@ -43,6 +44,8 @@ function open(): void {
       post({ t: 'pong', rtt: Math.max(0, Date.now() - msg.ts) });
     } else if (msg.t === 'peers') {
       post({ t: 'peers', n: msg.n });
+    } else if (msg.t === 'chat' || msg.t === 'social' || msg.t === 'trades' || msg.t === 'notice') {
+      post(msg);
     } else {
       post(msg);
     }
@@ -68,5 +71,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     open();
   } else if (m.t === 'cmd') {
     sendRaw({ t: 'cmd', c: m.c });
+  } else if (m.t === 'social') {
+    sendRaw(m.m);
   }
 };

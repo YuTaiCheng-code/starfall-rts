@@ -1,4 +1,4 @@
-import type { Cmd } from '../../../shared/src/net/protocol';
+import type { Cmd, SocialMsg, AllyInfo, TradeOffer } from '../../../shared/src/net/protocol';
 import { authToken } from '../auth';
 import type { Snap } from '../../../shared/src/net/snapshot';
 
@@ -21,6 +21,15 @@ interface WorkerMsg {
   ev?: Snap['ev'];
   fr?: number;
   ho?: number;
+  ch?: 'global' | 'alliance';
+  from?: string;
+  tag?: string;
+  text?: string;
+  ts?: number;
+  me?: AllyInfo | null;
+  alliances?: AllyInfo[];
+  list?: TradeOffer[];
+  kind?: 'ok' | 'warn';
 }
 
 /**
@@ -36,6 +45,10 @@ export class NetClient {
   tick = 0;
   onSnap: ((snap: Snap) => void) | null = null;
   onStatus: (() => void) | null = null;
+  onChat: ((m: { ch: 'global' | 'alliance'; from: string; tag?: string; text: string; ts: number }) => void) | null = null;
+  onSocial: ((me: AllyInfo | null, all: AllyInfo[]) => void) | null = null;
+  onTrades: ((list: TradeOffer[]) => void) | null = null;
+  onNotice: ((text: string, kind: 'ok' | 'warn') => void) | null = null;
 
   private worker: Worker;
   private samples: number[] = [];
@@ -68,6 +81,10 @@ export class NetClient {
     this.worker.postMessage({ t: 'cmd', c: cmd });
   }
 
+  social(m: SocialMsg): void {
+    this.worker.postMessage({ t: 'social', m });
+  }
+
   dispose(): void {
     this.worker.terminate();
   }
@@ -89,6 +106,14 @@ export class NetClient {
       this.ping = Math.min(...this.samples);
     } else if (m.t === 'peers') {
       this.peers = m.n ?? 1;
+    } else if (m.t === 'chat') {
+      this.onChat?.({ ch: m.ch ?? 'global', from: m.from ?? '?', tag: m.tag, text: m.text ?? '', ts: m.ts ?? Date.now() });
+    } else if (m.t === 'social') {
+      this.onSocial?.(m.me ?? null, m.alliances ?? []);
+    } else if (m.t === 'trades') {
+      this.onTrades?.(m.list ?? []);
+    } else if (m.t === 'notice') {
+      this.onNotice?.(m.text ?? '', m.kind ?? 'ok');
     } else if (m.t === 'snap') {
       this.tick = m.tick ?? 0;
       this.onSnap?.(m as unknown as Snap);

@@ -25,6 +25,10 @@ export interface PanelDeps {
   camera: THREE.PerspectiveCamera;
   rig: CameraRig;
   mine: (field: number) => void;
+  selected: () => import('../../../shared/src/sim/ship').Ship[];
+  onRadarLock: (id: number) => void;
+  onRadarEngage: (id: number) => void;
+  onRadarIntercept: (id: number) => void;
 }
 
 /** B = 造船厂，P = 蓝图强化；两个面板都是覆盖层，不占渲染预算 */
@@ -34,11 +38,10 @@ export function createPanels(d: PanelDeps) {
     toast: d.toast, onSelect: (id) => d.hud.showModel(id),
   });
   const bp = createBlueprints();
-  const selected = (): any[] => (d as unknown as { selected?: () => any[] }).selected?.() ?? [];
-  void selected;
+  const selected = (): import('../../../shared/src/sim/ship').Ship[] => d.selected();
   const mother = createMother(d.scene, d.world, d.camera, (on) => { if (on) d.hud.showMother(); });
   const radar = createRadar({
-    world: d.world, selected, onSelect: (id) => { d.hud.showTarget(d.world.ships[id] ?? null); },
+    world: d.world, selected, onLock: d.onRadarLock, onEngage: d.onRadarEngage, onIntercept: d.onRadarIntercept,
     focus: (x, z) => { d.rig.target.set(x, 0, z); }, onMine: d.mine, toast: d.toast,
   });
   const feed = createFeed(d.world);

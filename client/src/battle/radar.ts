@@ -6,7 +6,9 @@ import { beaconBuff } from '../../../shared/src/sim/warzone';
 export interface RadarDeps {
   world: World;
   selected: () => Ship[];
-  onSelect: (id: number) => void;
+  onLock: (id: number) => void;
+  onEngage: (id: number) => void;
+  onIntercept: (id: number) => void;
   focus: (x: number, z: number) => void;
   onMine: (field: number) => void;
   toast: (t: string) => void;
@@ -19,8 +21,11 @@ export function createRadar(d: RadarDeps) {
   const title = document.getElementById('ctName') as HTMLElement;
   const meta = document.getElementById('ctMeta') as HTMLElement;
   const acts = document.getElementById('ctActs') as HTMLElement;
+  const head = document.querySelector('#contact .ct-h b') as HTMLElement | null;
   let timer = 0;
   let targetKey = '';
+  let lockedId = -1;
+  document.getElementById('ctX')?.addEventListener('click', () => panel.classList.remove('on'));
 
   const range = (): number => {
     const base = 4600;
@@ -34,19 +39,21 @@ export function createRadar(d: RadarDeps) {
   const action = (kind: 'ship' | 'field' | 'wreck', id: number): void => {
     panel.classList.add('on');
     if (kind === 'ship') {
+      if (head) head.textContent = 'RADAR LOCK';
       const s = d.world.ships[id];
       if (!s) return;
       const m = MODELS[s.modelId];
-      title.textContent = `${m.name} #${String(id).padStart(2, '0')}`;
-      meta.textContent = `${s.team === 2 ? 'PIRATE' : 'HOSTILE'} · ${m.role} · ${Math.round(Math.hypot(s.x, s.z) / 100) / 10}K`;
-      acts.innerHTML = `<button data-a="lock">LOCK TARGET</button><button data-a="cam">CENTER CAMERA</button>`;
+      title.textContent = `LOCKED · ${m.name} #${String(id).padStart(2, '0')}`;
+      meta.textContent = `${s.team === 2 ? 'PIRATE' : 'HOSTILE'} · ${m.role} · ${Math.round(Math.hypot(s.x, s.z) / 100) / 10}K · RADAR LOCK`;
+      acts.innerHTML = `<button data-a="engage">ENGAGE</button><button data-a="intercept">INTERCEPT</button><button data-a="cam">CENTER</button>`;
       acts.onclick = (e) => {
         const a = (e.target as HTMLElement).dataset.a;
-        if (a === 'lock') d.onSelect(id);
-        if (a === 'attack') { d.onSelect(id); d.toast('ATTACK ORDER SENT'); }
+        if (a === 'engage') { d.onEngage(id); d.toast('FLEET ENGAGE · WEAPONS FREE'); }
+        if (a === 'intercept') { d.onIntercept(id); d.toast('INTERCEPT VECTOR · CLOSING TO RANGE'); }
         if (a === 'cam') mark(s.x, s.z);
       };
     } else if (kind === 'field') {
+      if (head) head.textContent = 'CONTACT';
       const f = d.world.fields[id];
       if (!f) return;
       title.textContent = `ASTEROID BELT · ORE ${Math.round(f.ore)}`;
@@ -58,6 +65,7 @@ export function createRadar(d: RadarDeps) {
         if (a === 'cam') mark(f.x, f.z);
       };
     } else {
+      if (head) head.textContent = 'CONTACT';
       const w = d.world.wrecks[id];
       if (!w) return;
       title.textContent = `WRECK · ${Math.round(w.amount)} ORE`;
@@ -72,13 +80,14 @@ export function createRadar(d: RadarDeps) {
   };
 
   const row = (key: string, cls: string, glyph: string, label: string, dist: string, kind: 'ship' | 'field' | 'wreck', id: number, x: number, z: number): string =>
-    `<button class="rd ${cls}" data-k="${kind}" data-i="${id}" data-x="${x}" data-z="${z}" data-key="${key}"><b>${glyph}</b><span>${label}</span><i>${dist}</i></button>`;
+    `<button class="rd ${cls}${kind === 'ship' && id === lockedId ? ' locked' : ''}" data-k="${kind}" data-i="${id}" data-x="${x}" data-z="${z}" data-key="${key}"><b>${glyph}</b><span>${label}</span><i>${dist}</i></button>`;
 
   return {
     update(dt: number): void {
       timer += dt;
       if (timer < 0.5) return;
       timer = 0;
+      if (lockedId >= 0 && !d.world.ships[lockedId]?.alive) lockedId = -1;
       const R = range();
       const rows: string[] = [];
       const st = d.world.stations[0];
@@ -103,7 +112,16 @@ export function createRadar(d: RadarDeps) {
         targetKey = html;
         list.innerHTML = html;
         for (const b of Array.from(list.querySelectorAll<HTMLElement>('.rd'))) {
-          b.onclick = () => action(b.dataset.k as 'ship' | 'field' | 'wreck', Number(b.dataset.i));
+          b.onclick = () => {
+            const kind = b.dataset.k as 'ship' | 'field' | 'wreck';
+            const id = Number(b.dataset.i);
+            if (kind === 'ship') {
+              lockedId = id;
+              d.onLock(id);
+              targetKey = '';
+            }
+            action(kind, id);
+          };
         }
       }
     },

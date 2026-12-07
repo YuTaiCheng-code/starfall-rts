@@ -20,6 +20,7 @@ import { StarMap } from './starmap';
 import { PlanetSystem } from './planet';
 import { Perf } from './perf';
 import { Ship } from '../../../shared/src/sim/ship';
+import { issueAttack, issueMove } from '../../../shared/src/sim/orders';
 
 let perf: Perf;
 import { createCommands } from './commands';
@@ -126,6 +127,67 @@ function selectIds(ids: number[]): void {
     const s = world.ships[first];
     if (s) fx.spawnOrder(s.x, s.z, false);
   }
+}
+
+function commandFleet(): Ship[] {
+  let ships = selectedShips();
+  if (!ships.length) {
+    const ids: number[] = [];
+    for (const s of world.ships) if (s.alive && isPlayer(s.id) && s.variant === 'combat') ids.push(s.id);
+    selectIds(ids);
+    ships = selectedShips();
+    if (ships.length) toast(`AUTO-SELECT ${ships.length} COMBAT UNITS`);
+  }
+  return ships;
+}
+
+function radarLock(id: number): void {
+  const t = world.ships[id];
+  if (!t || !t.alive) return;
+  hud.showTarget(t);
+  fx.spawnRing(t.x, t.z, 0xffb000, t.profile.length * 0.22, 0.8);
+  toast(`RADAR LOCK · ${MODEL_LABEL(t)}`);
+}
+
+function radarEngage(id: number): void {
+  const ships = commandFleet();
+  const t = world.ships[id];
+  if (!ships.length || !t || !t.alive) return;
+  if (net) sendCmd({ k: 'attack', ids: ships.map((s) => s.id), target: id });
+  else issueAttack(ships, id);
+  hud.showTarget(t);
+  fx.spawnOrder(t.x, t.z, true);
+  toast(`ENGAGE · ${ships.length} UNITS → ${MODEL_LABEL(t)}`);
+}
+
+function radarIntercept(id: number): void {
+  const ships = commandFleet();
+  const t = world.ships[id];
+  if (!ships.length || !t || !t.alive) return;
+  let mx = 0; let mz = 0;
+  for (const s of ships) { mx += s.x; mz += s.z; }
+  mx /= ships.length; mz /= ships.length;
+  let reach = Infinity;
+  for (const s of ships) reach = Math.min(reach, s.gunRange);
+  const standoff = Math.max(700, Math.min(3200, reach * 0.72));
+  const dx = mx - t.x; const dz = mz - t.z; const d = Math.hypot(dx, dz) || 1;
+  const px = t.x + dx / d * standoff;
+  const pz = t.z + dz / d * standoff;
+  const heading = Math.atan2(t.z - pz, t.x - px);
+  if (net) {
+    sendCmd({ k: 'move', ids: ships.map((s) => s.id), x: px, z: pz, heading, formation });
+    sendCmd({ k: 'attack', ids: ships.map((s) => s.id), target: id });
+  } else {
+    issueMove(ships, px, pz, heading, formation);
+    issueAttack(ships, id);
+  }
+  hud.showTarget(t);
+  fx.spawnOrder(px, pz, false);
+  toast(`INTERCEPT VECTOR · CLOSING TO ${Math.round(standoff)}M`);
+}
+
+function MODEL_LABEL(s: Ship): string {
+  return `${s.modelId} #${String(s.id).padStart(2, '0')}`;
 }
 
 function toast(text: string): void {
@@ -326,7 +388,10 @@ async function boot(): Promise<void> {
   starmap.onWarp = fieldOrders.warp;
   starmap.onPlanet = () => { starmap.close(); planet?.openPanel(); };
   social = createSocial(() => net, world, toast);
-  panels = createPanels({ world, protos: () => protos, views, scene, faction, toast, hud, camera, rig: bscene.rig, mine: fieldOrders.mine });
+  panels = createPanels({
+    world, protos: () => protos, views, scene, faction, toast, hud, camera, rig: bscene.rig, mine: fieldOrders.mine,
+    selected: selectedShips, onRadarLock: radarLock, onRadarEngage: radarEngage, onRadarIntercept: radarIntercept,
+  });
   for (const s of world.ships) faction.set(s.id, s.team === 0 ? 'player' : 'enemy');
 
   for (const s of world.ships) {

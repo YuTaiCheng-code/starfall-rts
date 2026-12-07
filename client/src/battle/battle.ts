@@ -176,10 +176,10 @@ function radarIntercept(id: number): void {
   const heading = Math.atan2(t.z - pz, t.x - px);
   if (net) {
     sendCmd({ k: 'move', ids: ships.map((s) => s.id), x: px, z: pz, heading, formation });
-    sendCmd({ k: 'attack', ids: ships.map((s) => s.id), target: id });
+    sendCmd({ k: 'attack', ids: ships.map((s) => s.id), target: id, keepMove: true });
   } else {
     issueMove(ships, px, pz, heading, formation);
-    issueAttack(ships, id);
+    issueAttack(ships, id, true);
   }
   hud.showTarget(t);
   fx.spawnOrder(px, pz, false);

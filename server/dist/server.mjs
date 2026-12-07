@@ -1064,12 +1064,12 @@ function issueMove(ships, targetX, targetZ, heading, formation = "line") {
   });
   return { formation, heading };
 }
-function issueAttack(ships, targetId) {
+function issueAttack(ships, targetId, keepMove = false) {
   let n = 0;
   for (const s of ships) {
     if (!s.alive) continue;
     s.targetId = targetId;
-    s.hasMove = false;
+    if (!keepMove) s.hasMove = false;
     n++;
   }
   return n;
@@ -2064,7 +2064,7 @@ var Room = class {
       }
     } else if (c.k === "attack") {
       const t = this.world.ships[c.target];
-      if (t && t.alive && t.team !== peer.team) issueAttack(ships, c.target);
+      if (t && t.alive && t.team !== peer.team) issueAttack(ships, c.target, c.keepMove);
     } else if (c.k === "stance") {
       for (const s of ships) applyStance([s], c.stance);
     } else if (c.k === "module") {

@@ -3,7 +3,7 @@ import type { Formation, ModuleKind, Stance, ModelId } from '../balance';
 /** 客户端指令：只描述"意图"，服务器负责校验和执行（权威） */
 export type Cmd =
   | { k: 'move'; ids: number[]; x: number; z: number; heading: number; formation: Formation }
-  | { k: 'attack'; ids: number[]; target: number }
+  | { k: 'attack'; ids: number[]; target: number; keepMove?: boolean }
   | { k: 'stance'; ids: number[]; stance: Stance }
   | { k: 'module'; ids: number[]; target: number; kind: ModuleKind }
   | { k: 'logi'; ids: number[] }

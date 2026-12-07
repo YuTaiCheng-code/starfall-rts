@@ -204,7 +204,7 @@ export class Room {
       for (const s of ships) { s.throttle = 1; }
     } else if (c.k === 'attack') {
       const t = this.world.ships[c.target];
-      if (t && t.alive && t.team !== peer.team) issueAttack(ships, c.target);
+      if (t && t.alive && t.team !== peer.team) issueAttack(ships, c.target, c.keepMove);
     } else if (c.k === 'stance') {
       for (const s of ships) applyStance([s], c.stance);
     } else if (c.k === 'module') {

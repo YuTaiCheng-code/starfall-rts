@@ -108,12 +108,12 @@ export function issueMove(
 }
 
 /** 协同攻击：整队锁定同一个目标，火力自动按舰船朝向分配 */
-export function issueAttack(ships: Ship[], targetId: number): number {
+export function issueAttack(ships: Ship[], targetId: number, keepMove = false): number {
   let n = 0;
   for (const s of ships) {
     if (!s.alive) continue;
     s.targetId = targetId;
-    s.hasMove = false;
+    if (!keepMove) s.hasMove = false;
     n++;
   }
   return n;
